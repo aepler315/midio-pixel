@@ -127,6 +127,17 @@ test('the sweep defaults to one turn per song and preserves explicitly selected 
   assert.equal(new SettingsStore({ storage }).get(id), 'song');
 });
 
+test('Songprint 2D starts with Resonance and restores each explicitly selected impression', () => {
+  const storage = memoryStorage(), id = 'songprintEffect';
+  const store = new SettingsStore({ storage });
+  assert.equal(store.get(id), 'resonance');
+  for (const effect of ['faultline', 'apertures', 'fold', 'resonance']) {
+    store.set(id, effect);
+    assert.equal(new SettingsStore({ storage }).get(id), effect);
+    assert.equal(urlSettingValue(id, '?' + id + '=' + effect), effect);
+  }
+});
+
 test('historical URL rules are preserved', () => {
   const v = (id, search) => urlSettingValue(id, search);
   assert.equal(v('rangeMsaa', '?rangeMsaa=4'), '4');

@@ -7,9 +7,8 @@ const TAU = 2 * Math.PI;
 /** Read the exact crossings of one ray through the finished print. Samples are
  * scratch views; the four slots accommodate a frame and its two delayed folds.
  * Sampling in any order (including after a seek) returns the same measurements. */
-export function createSongprintSweep(descriptor, growth, sim, lab) {
+export function createSongprintSweep(descriptor, growth, sim, lab, colors = sliceInks(descriptor, lab)) {
   const { rays, slices, field, stride } = growth;
-  const colors = sliceInks(descriptor, lab);
   const last = descriptor.lastFraction ?? 1;
   const total = slices - 1 + last;
   const offset = descriptor.offsetSeconds ?? 0;
@@ -26,6 +25,10 @@ export function createSongprintSweep(descriptor, growth, sim, lab) {
   meanGap /= rays * total;
   const spread = Math.max(1, Math.round(rays / 32));
   const slots = [];
+  function layerAt(time) {
+    const elapsed = clamp((time - offset) / seconds, 0, total);
+    return Math.min(slices, elapsed <= slices - 1 ? elapsed : slices - 1 + (elapsed - slices + 1) / last);
+  }
   function createSlot() {
     return { rows: colors.map((color, i) => ({ i, color, r0: 0, r1: 0, bend: 0, gap: 0, focus: 0 })) };
   }
@@ -57,12 +60,16 @@ export function createSongprintSweep(descriptor, growth, sim, lab) {
     const a = j * stride, b = k * stride;
     const al = ((j + rays - spread) % rays) * stride, bl = ((k + rays - spread) % rays) * stride;
     const ar = ((j + spread) % rays) * stride, br = ((k + spread) % rays) * stride;
-    const elapsed = clamp((time - offset) / seconds, 0, total);
-    const active = Math.min(slices, elapsed <= slices - 1 ? elapsed : slices - 1 + (elapsed - slices + 1) / last);
+    const active = layerAt(time);
     const activeSlice = Math.min(slices - 1, Math.floor(active));
     Object.assign(out, { time, periodSec: loopSeconds, phase: turn * TAU, activeIndex: active, withAudio });
-    if (withAudio) audioAt(out, time * 1000, time >= offset && time <= offset + sourceDuration, activeSlice);
-    else Object.assign(out, { attack: 0, energy: .5, audible: 1, sustained: 0, beatPosition: null, beatConfidence: 0 });
+    if (withAudio) {
+      audioAt(out, time * 1000, time >= offset && time <= offset + sourceDuration, activeSlice);
+      for (const impact of out.impacts) impact.layerIndex = layerAt(time - impact.ageSec);
+    } else {
+      Object.assign(out, { attack: 0, energy: .5, audible: 1, sustained: 0, bass: 0, treble: 0, beatPosition: null, beatConfidence: 0 });
+      (out.impacts ??= []).length = 0;
+    }
     let r0 = 0, left = 0, right = 0;
     for (let i = 0; i < slices; i++) {
       const end = i + 1, row = out.rows[i];
