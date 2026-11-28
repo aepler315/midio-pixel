@@ -1,8 +1,10 @@
 import { CanvasBuffers } from './CanvasResidency.js';
 import { clamp01 } from '../utils/math.js';
-import { buildDescriptorFromSongprint, growthField, renderFable, sliceColours } from './SongprintFable.js';
+import { buildDescriptorFromSongprint, growthField, renderFable, sliceColours, sliceInks } from './SongprintFable.js';
 import { createSongprintSweep } from './SongprintSweep.js';
 import { drawSweepEffect } from './SongprintSweepEffects.js';
+import { drawSongprintResonance } from './SongprintResonance.js';
+import { drawSongprintFaultline } from './SongprintFaultline.js';
 
 const TAU = Math.PI * 2;
 
@@ -79,7 +81,8 @@ export class Songprint2DPresentation {
       || (score.energyOnly && score.curves !== sim.energyCurves)) {
       const descriptor = print?.fable ?? buildDescriptorFromSongprint(print, durationMs) ?? energyDescriptor(sim.energyCurves, durationMs);
       const growth = growthField(descriptor, { rays: 180 });
-      this.score = score = { print, durationMs, curves: sim.energyCurves, descriptor, growth, lab: sliceColours(descriptor),
+      const lab = sliceColours(descriptor);
+      this.score = score = { print, durationMs, curves: sim.energyCurves, descriptor, growth, lab, inks: sliceInks(descriptor, lab),
         energyOnly: !print?.fable && !print?.timeline?.loudness?.length };
     }
     const timeline = sim.conductor?.timeline;
@@ -87,7 +90,7 @@ export class Songprint2DPresentation {
     if (score.sim !== sim || score.curves !== sim.energyCurves || score.timeline !== timeline
         || score.beat !== sim.songBeat || score.analyzedThroughMs !== analyzedThroughMs) {
       Object.assign(score, { sim, curves: sim.energyCurves, timeline, beat: sim.songBeat, analyzedThroughMs,
-        sample: createSongprintSweep(score.descriptor, score.growth, sim, score.lab) });
+        sample: createSongprintSweep(score.descriptor, score.growth, sim, score.lab, score.inks) });
     }
 
     const size = Math.max(1, Math.min(w, h) * .165);
@@ -118,8 +121,13 @@ export class Songprint2DPresentation {
       ctx.imageSmoothingEnabled = true;
       ctx.fillStyle = '#101416'; ctx.fillRect(0, 0, w, h);
       const sampleAt = t => score.sample(t, options);
-      drawSweepEffect(ctx, { x: 0, y: 0, w, h }, sampleAt, timeSec, options);
-      drawDial(ctx, score, sampleAt(timeSec), size, Math.max(1, size * .18), h);
+      const view = { x: 0, y: 0, w, h };
+      const scan = sampleAt(timeSec);
+      ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
+      if (options.effect === 'faultline') drawSongprintFaultline(ctx, view, score, scan, options);
+      else if (options.effect === 'apertures' || options.effect === 'fold') drawSweepEffect(ctx, view, sampleAt, timeSec, options);
+      else drawSongprintResonance(ctx, view, score, scan, options);
+      drawDial(ctx, score, scan, size, Math.max(1, size * .18), h);
     } finally {
       ctx.restore();
     }
