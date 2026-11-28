@@ -26,6 +26,7 @@
     "test:peaks": "node tools/peak-evidence.mjs",
     "export:bulk": "node tools/bulk-export.mjs",
     "build:export-runtime": "node tools/build-export-runtime.mjs",
+    "build:tower-study": "node tools/build-tower-study.mjs",
     "test:mp4export": "node tools/mp4-export-smoke.mjs",
     "test:car": "node tools/car-mode-smoke.mjs",
     "test:settings": "node tools/settings-smoke.mjs",

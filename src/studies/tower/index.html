@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tower · Songprint</title>
+<style>
+  :root { color-scheme:dark; font:15px/1.4 "Instrument Sans","Segoe UI",sans-serif; background:#121616; color:#e7e7de }
+  * { box-sizing:border-box }
+  body { margin:0 }
+  main { height:100vh; height:100dvh; display:grid; grid-template-rows:minmax(0,1fr) auto; padding:20px clamp(10px,3vw,48px) 12px; gap:10px }
+  .screen { display:grid; min-width:0; min-height:0; place-items:center; overflow:hidden }
+  .screen > * { grid-area:1/1; width:100%; height:100%; object-fit:contain; min-width:0; min-height:0 }
+  [hidden] { display:none !important }
+  #picture { display:block }
+  footer { width:min(100%,1060px); margin:0 auto; padding-bottom:env(safe-area-inset-bottom) }
+  .line { display:flex; align-items:center; gap:clamp(8px,1.3vw,18px) }
+  .source { margin-right:auto; min-width:0; overflow:hidden }
+  h1 { display:inline; font:normal 23px/1 "Baskervville",Georgia,serif; margin:0 .55em 0 0 }
+  #track { display:inline; font-size:13px; color:#b7bcb5; overflow-wrap:anywhere }
+  input[type=range] { display:block; width:100%; margin:2px 0 8px; height:20px; accent-color:#c6cebc; cursor:pointer }
+  button,.file { border:1px solid transparent; border-radius:4px; background:transparent; color:inherit; font:inherit; font-size:13px; padding:7px 9px; cursor:pointer; white-space:nowrap; user-select:none }
+  button:hover,.file:hover,.file:focus-within,button:focus-visible,button[aria-pressed=true] { border-color:#798278; background:#252b29 }
+  #play { min-width:64px; border-color:#697268 }
+  button:disabled { opacity:.5; cursor:default }
+  .file { position:relative }
+  .file input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
+  #clock { font-size:12px; font-variant-numeric:tabular-nums; color:#bec2ba; white-space:nowrap }
+  #notice { margin:4px 0; font-size:13px; color:#d6c7a8 }
+  :fullscreen { background:#101313 }
+  @media (max-width:650px) {
+    main { padding:6px 8px; gap:2px }
+    .line { flex-wrap:wrap; gap:3px 6px }
+    .source { flex:1 0 calc(100% - 110px) }
+    #clock { margin-left:auto }
+    #track { font-size:12px }
+    button,.file { padding:7px }
+  }
+</style>
+<main id="player">
+  <div class="screen">
+    <img id="still" src="tower.jpg" alt="A red lookout tower on a grassy ridge, backed by blue mountains.">
+    <canvas id="picture" width="1280" height="960" hidden aria-label="A fixed photograph of the lookout with a mountain ridge that moves with the music"></canvas>
+  </div>
+  <footer>
+    <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" disabled>
+    <div class="line">
+      <div class="source"><h1>Tower</h1><span id="track"></span></div>
+      <output id="clock">0:00 / 0:00</output>
+      <button id="play" disabled>Play</button>
+      <button id="original" type="button" aria-pressed="false" disabled>Hold original</button>
+      <label class="file">Open song<input id="choose" type="file" accept="audio/*,.wav,.flac,.m4a,.mp3,.ogg" aria-label="Open song"></label>
+      <button id="fullscreen" type="button">Fullscreen</button>
+    </div>
+    <p id="notice" role="status" hidden></p>
+  </footer>
+</main>
+<audio id="audio" preload="auto"></audio>
+<!-- packaged assets -->
+<script type="module" src="player.js"></script>
+</html>
