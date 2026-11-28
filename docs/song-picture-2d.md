@@ -6,21 +6,35 @@ Under **Settings → Appearance → Song visualization**, choose **Songprint 2D*
 before loading a song or starting the sample. The setting applies to the next
 song. Playback, seeking, and MP4 export use that song's selected mode.
 
-The small dial shows the whole print. Each second contributes a layer whose
-width around the dial follows pitch-class emphasis. Recording tone and relative
-level supply the ink colour. A spoke extends from the growth centre to the rim
+The small dial shows the whole print. The first audible second lies at the
+centre. Each later second adds a layer. Its width in twelve directions follows
+the relative strength of the twelve pitch classes, arranged by fifths around
+the song's key. The recording's tone and level supply the ink colour.
+A spoke extends from the growth centre to the rim
 and turns clockwise once over the full track. It points up at the start,
 right a quarter of the way through, down at halfway, and back up at the end.
 Seeking moves it directly to the corresponding angle. The dot on it marks
 the layer corresponding to the sound you hear.
 
-Under **Appearance**, **Apertures** lets some angular edges show through while
-others fade into the ground. **Folded ink** lays three recent readings of the
-same bands across one another. Their separation follows the widths in the
-print. A short stretch of one edge can appear twice where the ink shifts.
+**Songprint impression** changes the view during playback.
 
-Sustained sound pulls the layers out of alignment anywhere in a recording.
-The source print stays in the corner while the overlap changes. The original
+- **Resonance** is the default 2D impression. The whole print sits at an angle.
+  Bass lifts the layer you are hearing and a held phrase opens the surface.
+  A strike sends a ridge both inward and outward. High frequencies catch a
+  narrow lip of light where the spoke crosses the ringing material.
+- **Faultline** magnifies the cut at the same reading. The earlier layers
+  form one bank and the later layers form the other. Low sound pushes the
+  banks apart. Light travels along the incision after a strike.
+- **Apertures** lets angular edges show through and fade into the ground.
+  **Folded ink** lays three recent readings of the same bands across one
+  another. Their separation follows the widths in the print.
+
+Recordings use measured low and high frequency bands. MIDI supplies note
+attacks with velocities and note-derived band activity. A strike can ring
+into a rest for up to 1.2 seconds. A sustained sound can hold the material
+open without setting off new waves. Level-only sources still move the surface.
+
+The source print stays in the corner throughout. The original
 research into directional pull and repetition is in the
 [Psychonaut Engine corpus analysis](songprint-salvia.md).
 
@@ -35,7 +49,7 @@ The impression, rotation, audio response and tracers can all change during playb
 accents a different two-, three- or four-beat interval. They drift
 with their edges when the beat is uncertain and settle in quiet passages.
 Their positions can be reconstructed directly at any playhead time. Switching
-off the tracers also removes their pressure on the ink.
+off the tracers removes the moving accents.
 
 The 2D worker reads the original audio channels into a 22.05 kHz Songprint
 Fable analysis. When the stereo channels cancel in the mix, it can recover

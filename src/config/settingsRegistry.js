@@ -584,9 +584,10 @@ export const SETTINGS = Object.freeze([
   },
   {
     id: 'songprintEffect', url: 'songprintEffect', section: 'appearance', group: 'Visualization', tier: 'basic', maturity: 'experimental',
-    label: 'Songprint impression', type: 'enum', default: 'apertures',
-    options: [{ value: 'apertures', label: 'Apertures' }, { value: 'fold', label: 'Folded ink' }],
-    description: 'Read the same sweep as overlapping edges or as a fold of successive impressions.',
+    label: 'Songprint impression', type: 'enum', default: 'resonance',
+    options: [{ value: 'resonance', label: 'Resonance' }, { value: 'faultline', label: 'Faultline' },
+      { value: 'apertures', label: 'Apertures' }, { value: 'fold', label: 'Folded ink' }],
+    description: 'Resonance shows the whole print. Faultline opens a cut through its layers. Apertures and Folded ink follow overlapping edges.',
     persist: 'saved', storage: unified('songprintEffect'), lifecycle: 'live', requires: [SONGPRINT_2D],
   },
   {

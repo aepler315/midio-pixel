@@ -75,6 +75,16 @@ test('the original raster uses the same geometry and colour when provided by the
   assert.equal(reuse.radius, original.radius);
 });
 
+test('an attack stays attached to its original layer across a partial final second and trailing silence', () => {
+  const read = createSongprintSweep(descriptor, field, { durationMs: 5000, conductor: {
+    timeline: [{ tMs: 2550, src: 'midi', vel: .9 }] } });
+  near(read(2.55).activeIndex, 2.1);
+  for (const t of [2.75, 3.2, 2.9, 2.55]) {
+    near(read(t).impacts[0].layerIndex, 2.1);
+    near(read(t).impacts[0].ageSec, t - 2.55);
+  }
+});
+
 test('attacks follow measured onsets, uncertainty and silence suppress the corresponding reactions', () => {
   const band = Float32Array.from({ length: 200 }, (_, i) => i >= 40 && i < 100 ? .25 : 0);
   const sim = { durationMs: 4000, energyCurves: { rmsBands: [band], rateHz: 50 },
