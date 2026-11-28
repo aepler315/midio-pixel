@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "duration": 40.5,
+  "events": [
+    {
+      "time": 2.300204,
+      "bay": "near",
+      "amount": 0.963571,
+      "rise": 0.067495,
+      "gap": 5,
+      "phase": 0.356855,
+      "strength": 0.677187
+    },
+    {
+      "time": 14.297347,
+      "bay": "far",
+      "amount": 0.802476,
+      "rise": 0.072395,
+      "gap": 0.432786,
+      "phase": 2.218096,
+      "strength": 0.575102
+    },
+    {
+      "time": 26.299501,
+      "bay": "outside",
+      "amount": 0.963571,
+      "rise": 0.217173,
+      "gap": 0.535805,
+      "phase": 4.080115,
+      "strength": 0.663047
+    }
+  ],
+  "analysis": {
+    "fableSlices": 40,
+    "detectedAttacks": 52,
+    "phraseCenters": [
+      6.084,
+      18.083,
+      30.082
+    ],
+    "phraseMatch": [
+      0.795517,
+      0.971591,
+      0.971591
+    ]
+  },
+  "title": "Guy Wire",
+  "sourceSha256": "1b6695733da96ae77370b25ba2a0fe188327262de09884847b237bf46a670ffb"
+}

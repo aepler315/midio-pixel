@@ -61,6 +61,25 @@ Songprint timeline or a circular energy score. A refused dial bitmap falls
 back to vector contours. Live playback and frame-by-frame export share the
 same Canvas 2D composition.
 
+## Tower photographic study
+
+Start the development server with `npm run dev` and [open the tower study](http://localhost:8080/src/studies/tower/index.html).
+The supplied 1280 × 960 photograph stays fixed. A recurring musical figure
+moves the distant ridge through one opening, then the next, then across the
+horizon. Hold **Hold original** to compare the current image with the photograph.
+
+The included 40.5-second stereo piece, *Guy Wire*, was composed for the study.
+Its three movements begin at 2.30, 14.30 and 26.30 seconds. **Open song** reads
+a local recording in the browser. Songprint measures its recurring passages and
+uses the gaps crossed by its single sweep to set the distance the ridge moves.
+Silence keeps the picture still.
+
+Run `npm run build:tower-study` to produce `.smoke/tower-study-offline/Tower.html`.
+That file includes the photograph, audio, player and song analysis and can be
+opened directly in a browser.
+To regenerate the original recording, install NumPy and SciPy and run
+`python tools/compose-guy-wire.py`. The WAV is written alongside the offline player.
+
 The geographic options below are design explorations.
 
 ## The question
