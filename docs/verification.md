@@ -88,9 +88,11 @@ The original eight-image Chromium 156 reference came from
 [run 43462294756](https://github.com/aepler315/midio-pixel/actions/runs/43462294756).
 Replaying its original source reproduced every reference PNG byte-for-byte.
 Subsequent changes on main enabled direct terrain rendering by default and
-revised the camera and mountain rise. The current reference in
-`test/fixtures/verification/baseline/` comes from clean main `e8f49b7` on
-Chromium 158. Its technical review covers both detail levels, opening titles,
+revised the camera and mountain rise. Clean main `e8f49b7` supplied the
+first Chromium 158 reference. The current reference in
+`test/fixtures/verification/baseline/` comes from clean main `fa9f2cb`,
+after #162 and #164 widened and steadied the rail camera. CI renders these
+checkpoints with the reference browser, Chromium 158.0.8127.36. Its technical review covers both detail levels, opening titles,
 skyline, lake reflections, half-rise and the weather checkpoint. The report
 records the full source commit, browser, renderer, reviewer and reason.
 Its owner artistic verdict remains unreviewed. CI prefers these inspected images;

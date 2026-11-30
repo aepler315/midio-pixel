@@ -111,6 +111,16 @@ jobs:
           --source-commit "$BASE_SHA"
       - name: Verify Songprint upload, landmark return and cached replay
         run: node tools/songprint-landscape-smoke.mjs
+      - name: Install the exact browser used for the inspected images
+        if: ${{ hashFiles('test/fixtures/verification/baseline/report.json') != '' }}
+        run: |
+          version=$(node -p "require('./test/fixtures/verification/baseline/report.json').browserVersion")
+          zip="$RUNNER_TEMP/reference-chrome.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip"
+          printf '%s  %s\n' 2d3a23017323c54fd457a678e4351f895c4076d8050e39d5aa6247f93448b73a "$zip" | sha256sum --check
+          unzip -q "$zip" -d "$RUNNER_TEMP/reference-browser"
+          echo "PLAYWRIGHT_CHROMIUM_PATH=$RUNNER_TEMP/reference-browser/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
       - name: Render candidate with identical controls
         run: npm run verify:visual:capture -- --out .smoke/agent-visual-candidate
       - name: Compare with the inspected images or explicit source fallback
