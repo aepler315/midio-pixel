@@ -246,35 +246,40 @@ export async function prepareSongTerrain(profile, seed, recent = readRecentRange
     })));
     // The same pure plan names library worlds and runtime scenery. Transient
     // view history must not replace a song's identity on its next play.
-    let sceneByBiome = scenery.sceneByBiome;
-    let ranged = await byDeadline(composing, startedAt + songRangeWaitMs);
-    if (ranged === LATE) {
-      songRangeStats.late++;
-      songRangeStats.lastReason = `composed range not ready within ${songRangeWaitMs} ms`;
-      console.warn(`[song range] ${songRangeStats.lastReason}; this play keeps the catalog view`);
-      ranged = null;
-    }
-    if (ranged) {
-      sceneByBiome = new Map(sceneByBiome);
-      const owners = ranged.view.signaturePerformance ? biomes : [scenery.home];
-      for (const biome of owners) sceneByBiome.set(biome, ranged);
-    }
-    const signaturePerformance = ranged?.view.signaturePerformance ? {
-      id: ranged.view.signaturePerformance, viewId: ranged.view.id, summits: ranged.view.signatureSummits,
-    } : null;
-    const terrain = {
-      biomes, home: biomes[0], byBiome, whenAll, allLoaded: false,
-      ...(activePrint ? { songprint: activePrint } : {}),
-      range: home.ranges.far, ranges: home.ranges, profiles: home.profiles, horizon, massif,
-      sceneByBiome, catalogVersion: scenery.catalogVersion, matchingVersion: scenery.matchingVersion,
-      // The stage's slots rise with the song's structure (LandscapeScore.js).
-      songRange: ranged ? { viewId: ranged.view.id, key: ranged.view.songRange.key, forced: ranged.forced,
-        stage: { ...stageRiseSlots(ranged.view.songRange.plan, MASSIF_CATALOG),
-          ...(ranged.view.songprintLandmarks ? { songprintLandmarks: ranged.view.songprintLandmarks } : {}),
-          ...(signaturePerformance ? { signaturePerformance: signaturePerformance.id } : {}) } } : null,
-      ...(signaturePerformance ? { signaturePerformance } : {}),
+    const terrainFor = ranged => {
+      const sceneByBiome = new Map(scenery.sceneByBiome);
+      if (ranged) {
+        const owners = ranged.view.signaturePerformance ? biomes : [scenery.home];
+        for (const biome of owners) sceneByBiome.set(biome, ranged);
+      }
+      const signaturePerformance = ranged?.view.signaturePerformance ? {
+        id: ranged.view.signaturePerformance, viewId: ranged.view.id, summits: ranged.view.signatureSummits,
+      } : null;
+      const terrain = {
+        biomes, home: biomes[0], byBiome, whenAll, allLoaded: false,
+        ...(activePrint ? { songprint: activePrint } : {}),
+        range: home.ranges.far, ranges: home.ranges, profiles: home.profiles, horizon, massif,
+        sceneByBiome, catalogVersion: scenery.catalogVersion, matchingVersion: scenery.matchingVersion,
+        songRange: ranged ? { viewId: ranged.view.id, key: ranged.view.songRange.key, forced: ranged.forced,
+          stage: { ...stageRiseSlots(ranged.view.songRange.plan, MASSIF_CATALOG),
+            ...(ranged.view.songprintLandmarks ? { songprintLandmarks: ranged.view.songprintLandmarks } : {}),
+            ...(signaturePerformance ? { signaturePerformance: signaturePerformance.id } : {}) } } : null,
+        ...(signaturePerformance ? { signaturePerformance } : {}),
+      };
+      whenAll.then(() => { terrain.allLoaded = true; });
+      return terrain;
     };
-    whenAll.then(() => { terrain.allLoaded = true; });
+    const ranged = await byDeadline(composing, startedAt + songRangeWaitMs);
+    if (ranged !== LATE) return terrainFor(ranged);
+
+    songRangeStats.late++;
+    songRangeStats.lastReason = `composed range not ready within ${songRangeWaitMs} ms`;
+    const terrain = terrainFor(null);
+    // A measured home gives us two views of this song. Play the catalog
+    // while the inland stage builds, then offer the completed stage once.
+    if (activePrint) terrain.whenComposed = composing.then(choice =>
+      choice?.view.songRange.plan.inland ? terrainFor(choice) : null);
+    console.info(`[song range] ${songRangeStats.lastReason}; starting on the catalog view`);
     return terrain;
   } catch (err) {
     console.warn('[terrain] song biomes unavailable; using the bundled Tetons', err);

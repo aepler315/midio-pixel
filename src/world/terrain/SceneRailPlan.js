@@ -250,6 +250,42 @@ export function compileSceneRailPlan({
     requestedMultiplier: multiplier, bases: [...(old?.bases ?? []), base], occurrences });
 }
 
+/** Join a late inland stage to the catalog approach on the heard clock. Keep
+ * the outgoing fit and every summit correction already in motion. The ordinary
+ * two-view travel compositor then handles the crossing, including on a seek. */
+export function joinInlandRange(plan, { view, home, mgr, heardMs }) {
+  if (!plan || !Number.isFinite(heardMs)) return null;
+  const { durationMs, bases, requestedMultiplier, seed, worldId } = plan.snapshot;
+  const earliest = heardMs + 250;
+  const section = mgr.sections?.find(s => s.startMs >= earliest && s.startMs <= earliest + 4000);
+  const nextBar = after => mgr.conductor?.barGrid?.find(bar => bar.ms >= after)?.ms ?? after;
+  let startMs = section?.startMs ?? nextBar(earliest);
+  // At an existing section boundary the outgoing occurrence is the one
+  // still on screen immediately before it. Let an active travel finish.
+  const current = plan.selectionAt(heardMs);
+  if (current && current.from !== current.to) startMs = Math.max(startMs, current.to.startMs + current.to.transitionMs);
+  const old = plan.occurrences.findLast(o => o.startMs < startMs);
+  const base = bases.find(b => b.id === old?.baseId);
+  if (!base || old.viewId === view.id) return null;
+  // An anticipated catalog summit can already be steering the camera before
+  // its cue. Finish that approach before cutting off its occurrence.
+  const progress = fittedProgress(base, old.fit, startMs);
+  for (const stop of old.summitStops ?? []) {
+    if (stop.start <= progress && stop.timeMs > startMs) startMs = nextBar(stop.timeMs + 1);
+  }
+  if (startMs + 1000 >= durationMs) return null;
+  const transitionMs = Math.min(2200, (durationMs - startMs) / 2);
+  const prefix = plan.occurrences.filter(o => o.startMs < old.startMs);
+  const { summitStops, summitStartMs, summitEndMs, ...outgoing } = old;
+  const keptStops = summitStops?.filter(stop => stop.timeMs <= startMs);
+  prefix.push({ ...outgoing, nominalEndMs: startMs, endMs: Math.min(durationMs, startMs + transitionMs),
+    ...(keptStops?.length ? { summitStops: keptStops, summitStartMs, summitEndMs: Math.min(startMs, summitEndMs) } : {}) });
+  const incoming = makeOccurrence({ viewId: view.id, biome: home, startMs, nominalEndMs: durationMs, transitionMs },
+    base, sceneFitRate({ curves: mgr.energyCurves, durationMs, response: mgr.world?.response }),
+    requestedMultiplier, durationMs, seed, worldId, null, [], startMs, durationMs);
+  return makePlan({ ...plan.snapshot, occurrences: [...prefix, incoming] });
+}
+
 /** Refit only occurrences whose starts have never been heard/committed. */
 export function withSceneRailPace(plan, requestedMultiplier, committedThroughMs = -1) {
   const snapshot = plan.snapshot;

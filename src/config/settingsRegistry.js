@@ -471,9 +471,9 @@ export const SETTINGS = Object.freeze([
   },
   {
     id: 'songprintLandscape', url: 'songprintLandscape', section: 'landscape', tier: 'basic', maturity: 'experimental', controlId: 'songprintLandscape',
-    label: 'Returning summits', type: 'enum', default: 'off',
+    label: 'Returning summits', type: 'enum', default: 'on',
     description: 'Use the Songprint to choose surveyed summits and shape their watershed. Follow tributaries through rock narrows, rapids, sediment bars and islands. Music-timed tours fly the valleys and cross passes at musical transitions.',
-    urlNote: '`1` or `on` enables the experiment for the next song.',
+    urlNote: '`0` or `off` disables it for the next song.',
     options: [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }],
     parseUrl: raw => raw === '1' || raw === 'on' ? ok('on') : raw === '0' || raw === 'off' ? ok('off') : bad('expected 1, on, 0 or off', 'off'),
     formatUrl: v => v === 'on' ? '1' : '0',
@@ -481,7 +481,7 @@ export const SETTINGS = Object.freeze([
   },
   {
     id: 'songprintAtmosphere', url: 'songprintAtmosphere', section: 'landscape', tier: 'basic', maturity: 'experimental', controlId: 'songprintAtmosphere',
-    label: 'Recurring weather', type: 'boolean', default: false,
+    label: 'Recurring weather', type: 'boolean', default: true,
     description: 'Let recurring musical phrases thin valley mist and lift the wind. Strong returns can help an existing shower clear.',
     persist: 'saved', storage: unified('songprintAtmosphere'), lifecycle: 'next-song', requires: [V2_ONLY],
   },

@@ -138,10 +138,8 @@ try {
       const landscape = page.locator('#settings-landscape');
       const weather = landscape.locator('#songprintAtmosphere');
       const summits = landscape.locator('#songprintLandscape');
-      assert.equal(await summits.inputValue(), 'off');
-      await weather.check();
-      assert.equal(await summits.inputValue(), 'off', 'weather can be enabled on its own');
-      await summits.selectOption('on');
+      assert.equal(await summits.inputValue(), 'on');
+      assert.ok(await weather.isChecked());
     } });
   const terrain = () => page.evaluate(() => {
     const mgr = window.__SMW.sim.biomes, t = mgr.songTerrain;

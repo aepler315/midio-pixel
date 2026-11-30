@@ -2,7 +2,7 @@ import { widenLens } from '../src/world/alpine/CameraMotion.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aimTurn, pathPoseAt } from '../src/world/terrain/ShotPath.js';
-import { scenePoseAt } from '../src/world/terrain/SceneTravel.js';
+import { projectPoint, scenePoseAt } from '../src/world/terrain/SceneTravel.js';
 import { compileInlandFlight, inlandFlightPose } from '../src/world/alpine/InlandFlight.js';
 import { DEFORM_PAD_M } from '../src/world/alpine/RangeCamera.js';
 import { RangeScene } from '../src/world/alpine/RangeScene.js';
@@ -82,6 +82,39 @@ test('an intervening ridge leads the timed flight to a visible shoulder and back
     assert.ok(Math.hypot(...next.map((v, i) => v - previous[i])) < 100, 'no jump while leaving or rejoining the valley');
     previous = next;
   }
+});
+
+test('a summit arrival holds the drawn crown while the camera keeps moving at valley height', () => {
+  const timeMs = 29000, heightAt = () => 2200;
+  const course = Array.from({ length: 61 }, (_, i) => [0, (i - 30) * 120, 2200, i * 1000]);
+  const terrain = { groundAt: heightAt, manifest: { ...data.manifest,
+    hydrology: { region: { rivers: [], spine: { course, passes: [] } } },
+    landmarks: [{ localM: [4000, 0], demGroundM: 3100 }] } };
+  const scene = { ...view, songRange: { plan: { inland: {}, slots: [{ timeMs }] } } };
+  const route = compileInlandFlight(terrain, scene, { travelMs: 60000 });
+  // The floor and massif are rising at different rates in the same shot.
+  const drawnHeight = (x, y) => 1900 + (y - 1900) * (x > 2500 ? .24 : .6);
+  const point = route.summits[0].point;
+  const crown = [point[0], drawnHeight(...point), point[2]];
+  const read = t => inlandFlightPose({ ...view.camera, eyeM: [0,2300,0], targetM: [0,2200,1000], fovYDeg: 34 },
+    route, { gain: 1, timeMs: t, progress01: t / 60000 }, { heightAt, drawnHeight, rise01: .6 });
+  const arrival = read(timeMs);
+  const speeds = [];
+  let previous = read(timeMs - 10000);
+  for (let t = timeMs - 9900; t <= timeMs + 10000; t += 100) {
+    const frame = read(t);
+    const metres = frame.songprintOrbit.travelM - previous.songprintOrbit.travelM;
+    assert.ok(metres > 0, 'foreground travel must never freeze or reverse');
+    speeds.push(metres);
+    if (t >= timeMs - 700 && t <= timeMs + 1500) {
+      const screen = projectPoint(frame, 16 / 9, crown);
+      assert.ok(Math.abs(screen.x) < .005 && screen.y > .13 && screen.y < .22, 'crown holds above centre');
+      assert.ok(Math.abs(frame.eyeM[1] - drawnHeight(0, heightAt()) - 120) < 1);
+    }
+    previous = frame;
+  }
+  assert.ok(speeds[99] < .7 * speeds[0] && Math.max(...speeds) < 1.4 * speeds[0]);
+  assert.deepEqual(read(timeMs), arrival);
 });
 
 test('the flight arrives at each stage boundary on the song’s transitions and ends facing the returning summits', () => {

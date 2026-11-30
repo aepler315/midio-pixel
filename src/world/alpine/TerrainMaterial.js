@@ -1,5 +1,6 @@
 import { cloudUniforms, CLOUD_OCCLUSION_GLSL } from './CloudOcclusion.js';
 import { CINEMATIC_LIGHTING_GLSL } from './CinematicLighting.js';
+import { SUMMIT_LIGHT_GLSL } from './SongprintAtmosphere.js';
 import { hexToLinear, RULE_DEFAULTS, validateWaterRules } from './MaterialPackage.js';
 import { GUST_FRONTS, GUST_IDLE_SEC, GUST_SWEEP_SEC } from './Gust.js';
 import { RangeAssetError } from './RangeAssets.js';
@@ -445,6 +446,7 @@ export const SCENE_FRAG = /* glsl */`
   ${HORIZON_GLSL}
   ${TERRAIN_LIGHTING_GLSL}
   ${CINEMATIC_LIGHTING_GLSL}
+  ${SUMMIT_LIGHT_GLSL}
   ${BUILD_OCEAN_GLSL}
   ${OPENING_COVERAGE_GLSL}
   ${MATERIAL_HASH_GLSL}
@@ -1194,6 +1196,8 @@ export const SCENE_FRAG = /* glsl */`
     if (uCinematic.x > .5 && waterAmount < 1.0) {
       lit = albedo * (hemi * ao + mix(cinematicKey(uLightColor), uLightColor, waterAmount) * moonTransmission * key * mix(0.85, 1.0, ao) * receiverShadow);
     }
+    float summitOpening = summitLight(vRenderedWorld) * sunVis * (1.0 - waterAmount);
+    lit += albedo * uLightColor * (moonTransmission * key * receiverShadow * summitOpening);
     // Broken cloud transmits the real solar key in broad moving swathes
     // across wet receivers; world coordinates keep them fixed to the land.
     // Between the swathes the last of the cloud still shades the land, and
@@ -1206,7 +1210,7 @@ export const SCENE_FRAG = /* glsl */`
       float keyGain = (1.0 - uStorm.z * (1.0 - opening) * .5) + uStorm.z * opening * .85;
       // A canopy is a volume of needles, not a facet: its crowns shadow
       // their own glancing reflection, so it keeps only a trace.
-      specLight = spec.x * sunVis * keyOn * moonTransmission * keyGain * (1.0 - .75 * uStorm.y) * (1.0 - .9 * farCrownWeight);
+      specLight = spec.x * sunVis * keyOn * moonTransmission * (keyGain + summitOpening * receiverShadow) * (1.0 - .75 * uStorm.y) * (1.0 - .9 * farCrownWeight);
       specLight *= 1.0 - waterAmount;
       lit += uLightColor * specLight;
     }
@@ -1517,6 +1521,8 @@ export function sceneUniforms(THREE, base) {
     uForestKeep: { value: 1 },
     uFarForest: { value: new THREE.Vector4(0, 0, RULE_DEFAULTS.treeScale, 0) },
     uForestSeed: { value: 0 },
+    uSummitLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSummitFalloff: { value: new THREE.Vector3() },
     uCinematic: { value: new THREE.Vector4(0, 1, .5, .18) },
     uCinematicAir: { value: new THREE.Vector4(1, 1, 0, 0) },
     uExposure: { value: 2.0 },

@@ -76,6 +76,22 @@ test('defaults resolve with no URL and no storage', () => {
   assert.deepEqual(retired, []);
 });
 
+test('a new listener gets returning summits and weather, with independent persistent opt-outs', () => {
+  const storage = memoryStorage();
+  const fresh = new SettingsStore({ storage });
+  assert.equal(fresh.get('songprintLandscape'), 'on');
+  assert.equal(fresh.get('songprintAtmosphere'), true);
+  fresh.set('songprintLandscape', 'off');
+  const next = new SettingsStore({ storage });
+  assert.equal(next.get('songprintLandscape'), 'off');
+  assert.equal(next.get('songprintAtmosphere'), true);
+  next.set('songprintAtmosphere', false);
+  const override = new SettingsStore({ storage, search: '?songprintLandscape=1' });
+  assert.equal(override.get('songprintLandscape'), 'on');
+  assert.equal(override.get('songprintAtmosphere'), false);
+  assert.equal(new SettingsStore({ storage }).get('songprintLandscape'), 'off');
+});
+
 test('saving URL overrides preserves the visit when legacy preference writers report failure', () => {
   const history = memoryHistory('https://example.test/?maxQuality=low&pixelGrid=classic&shuffle=0');
   const storage = { getItem: () => null, setItem() { throw Error('quota'); } };
@@ -310,10 +326,10 @@ test('store: guards refuse a change without saving it', () => {
 test('rebuilding a recording leaves an unapplied Songprint setting pending', () => {
   const store = new SettingsStore({ storage: memoryStorage() });
   store.setContext({ playing: true });
-  store.set('songprintAtmosphere', true);
-  store.markApplied(['next-song'], { songprintAtmosphere: false });
-  assert.ok(store.pending.has('songprintAtmosphere'));
+  store.set('songprintAtmosphere', false);
   store.markApplied(['next-song'], { songprintAtmosphere: true });
+  assert.ok(store.pending.has('songprintAtmosphere'));
+  store.markApplied(['next-song'], { songprintAtmosphere: false });
   assert.ok(!store.pending.has('songprintAtmosphere'));
 });
 

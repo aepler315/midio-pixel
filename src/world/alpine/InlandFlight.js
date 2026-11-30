@@ -8,7 +8,7 @@
 // stays fixed: the camera moves, it does not zoom.
 import { pathPoseAt, samplePath } from '../terrain/ShotPath.js';
 import { scenePoseAt } from '../terrain/SceneTravel.js';
-import { clamp, clamp01, lerp } from '../../utils/math.js';
+import { clamp, clamp01, lerp, smoothstep } from '../../utils/math.js';
 import { DEFORM_PAD_M } from './RangeCamera.js';
 import { makeTerrainMeshHeightSampler, terrainHeightAt } from './TerrainMesh.js';
 
@@ -442,6 +442,13 @@ function compileSpineFlight(data, spine, bounds, pair, view) {
     return Number.isFinite(slot.timeMs) && mark?.localM ? [{ timeMs: slot.timeMs,
       point: [mark.localM[0], mark.demGroundM, mark.localM[1]] }] : [];
   });
+  // A cue owns only its side of the interval between two summits. A close
+  // pair can still have two arrivals without overlapping camera moves.
+  for (const [i, summit] of summits.entries()) {
+    const previous = summits[i - 1], next = summits[i + 1];
+    summit.gatherMs = Math.min(6500, previous ? (summit.timeMs - previous.timeMs) / 2 : summit.timeMs - keyTimes[0]);
+    summit.releaseMs = Math.min(8200, next ? (next.timeMs - summit.timeMs) / 2 : keyTimes.at(-1) - summit.timeMs);
+  }
   const valleyEye = path.eye.slice();
   const lookout = clearSummitViews(path, clock, summits, data, bounds, heightRange, valleyEye);
   // Look along the flight's own cleared line, a little below it, so the
@@ -654,38 +661,60 @@ function distanceAt(route, i, u) {
 
 /** Apply the planned route with the normal late-admission contract and a
  *  sampled clearance check for the handoff from the rail. */
-export function inlandFlightPose(pose, route, movement, { heightAt }) {
+export function inlandFlightPose(pose, route, movement, { heightAt, baseM = 0, rise01 = 1, drawnHeight = null }) {
   const gain = clamp01(movement.gain);
   if (!gain) return pose;
   const p = clamp01(movement.progress01);
   let i = 0;
   while (i < route.times.length - 2 && p >= route.times[i + 1]) i++;
   const u = clamp01((p - route.times[i]) / (route.times[i + 1] - route.times[i]));
-  const travelM = route.spine ? spineTravel(route, movement.timeMs ?? 0) : distanceAt(route, i, u);
+  const now = movement.timeMs ?? 0;
+  const summit = route.summits?.length
+    ? route.summits.reduce((a, b) => Math.abs(a.timeMs - now) <= Math.abs(b.timeMs - now) ? a : b) : null;
+  const age = summit ? now - summit.timeMs : 0;
+  const span = summit ? Math.max(1, age < 0 ? summit.gatherMs : summit.releaseMs) : 1;
+  const shoulder = summit ? 1 - smoothstep(0, span, Math.abs(age)) : 0;
+  // Ease the truck through the arrival without stopping its foreground
+  // parallax. This clock passes through the original cue and both endpoints.
+  const travelMs = now - .46 * age * shoulder * shoulder;
+  const travelM = route.spine ? spineTravel(route, travelMs) : distanceAt(route, i, u);
   const flight = pathPoseAt(route.path, travelM);
+  const drawnY = drawnHeight ?? ((x, y) => baseM + rise01 * (y - baseM));
+  const rising = route.spine && rise01 < 1;
+  if (rising) {
+    const [x, , z] = flight.eyeM, ground = heightAt(x, z);
+    if (!Number.isFinite(ground)) return pose;
+    flight.eyeM[1] += drawnY(x, ground, z) - ground;
+    flight.targetM[1] = drawnY(...flight.targetM);
+  }
   const eyeM = blend(pose.eyeM, flight.eyeM, gain);
-  const groundM = heightAt(eyeM[0], eyeM[2]);
-  if (!Number.isFinite(groundM)) return pose;
+  const sourceGround = heightAt(eyeM[0], eyeM[2]);
+  if (!Number.isFinite(sourceGround)) return pose;
+  const groundM = rising ? drawnY(eyeM[0], sourceGround, eyeM[2]) : sourceGround;
   const [h0, h1] = route.heightRange;
-  const pad = DEFORM_PAD_M * (h1 > h0 ? clamp01((groundM - h0) / (h1 - h0)) ** 2 : 1);
+  const pad = DEFORM_PAD_M * (h1 > h0 ? clamp01((sourceGround - h0) / (h1 - h0)) ** 2 : 1);
   eyeM[1] = Math.max(eyeM[1], groundM + LOW_CLEAR_M * .8 + pad);
   let target = flight.targetM;
-  if (route.summits?.length) {
-    const now = movement.timeMs ?? 0;
-    const summit = route.summits.reduce((a,b) => Math.abs(a.timeMs-now) <= Math.abs(b.timeMs-now) ? a : b);
-    const window = Math.min(10000, ...route.summits.filter(s => s !== summit).map(s => Math.abs(s.timeMs - summit.timeMs) / 2));
-    const envelope = clamp01(1 - Math.abs(now - summit.timeMs) / Math.max(1, window));
-    const lyric = (movement.lyricKind === 'chorus' ? .19 : .1) * (movement.lyricFocus ?? 0);
+  if (summit) {
+    // Settle just below the crown as the phrase lands, so its shoulders
+    // fill the lower frame. Lyrics can extend the look on either side.
+    const hold = Math.min(age < 0 ? 700 : 1500, span * .35);
+    const envelope = 1 - smoothstep(hold, span, Math.abs(age));
     const distance = distanceXZ(eyeM, summit.point) || 1;
-    const aim = eyeM.map((v,k) => v + (summit.point[k] - v) * SPINE_LOOK_M / distance);
+    const aim = eyeM.map((v, k) => v + (summit.point[k] - v) * SPINE_LOOK_M / distance);
+    const crownY = rising ? drawnY(...summit.point) : summit.point[1];
+    const headroom = .18 * Math.tan((pose.fovYDeg ?? flight.fovYDeg) * Math.PI / 360);
+    aim[1] = eyeM[1] + SPINE_LOOK_M * ((crownY - eyeM[1]) / distance - headroom);
+    const lyric = (movement.lyricKind === 'chorus' ? .65 : .35) * (movement.lyricFocus ?? 0);
     const peakWeight = movement.subject === 'peak' ? .8 * movement.subjectWeight : 0;
-    target = blend(target, aim, Math.max(peakWeight, envelope ** 2 * (.8 + lyric)));
+    target = blend(target, aim, Math.max(peakWeight, envelope + lyric * envelope * (1 - envelope)));
     if (movement.subject === 'river') {
       const index = route.keyTimes.findIndex(t => t >= now);
       const river = route.riverLooks[index];
       if (river) {
         const length = distanceXZ(eyeM, river) || 1;
         const riverAim = eyeM.map((v, k) => v + (river[k] - v) * SPINE_LOOK_M / length);
+        if (rising) riverAim[1] = eyeM[1] + (drawnY(...river) - eyeM[1]) * SPINE_LOOK_M / length;
         target = blend(target, riverAim, .7 * movement.subjectWeight);
       }
     }

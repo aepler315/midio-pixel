@@ -74,65 +74,65 @@
     {
       "id": "classic-0",
       "png": "classic-0.png",
-      "sha256": "aa0eff0b0a1d74d02411db7045b1e82c9f075fe203392a88ee503ce3e890572e",
+      "sha256": "faadb18dddcf99e5c17a69c9437910a978019053905294bb3a30ac86bad60f3d",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-45000",
       "png": "classic-45000.png",
-      "sha256": "c2dd5dc7a6aa7277a084f5338c1e9f3a1718cf9ce788710ad766a84f1cc9dee3",
+      "sha256": "d46a426f1b376655e3d230e13aae48ab36a7d1a030ce63795e74330be4b89975",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-85000",
       "png": "classic-85000.png",
-      "sha256": "abfcadf9a0bd0e296cc5ca5c97d4d32847aab7c71ef0e647ffa896e752d750a5",
+      "sha256": "e538ae21fe13974ea49d115b3c7e93927cfde71e7bf3a79c5fea5bb0bde757d3",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-0",
       "png": "detailed-0.png",
-      "sha256": "60a28339ac2d3678aa458446a10c651586a848fcbe6f8fdb91c8f5ce2164afb1",
+      "sha256": "5c67f143ff27929a20e2f64d7451e45b27c6fbbee64814e69ae71f1f0aa2c4e7",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-45000",
       "png": "detailed-45000.png",
-      "sha256": "9f39e66eec584b32277615a82b014a5f8a599f9fc5058ab7f58c8f9814d3de72",
+      "sha256": "39dfa593169fadb388427657d5974fa18b6c4811a91378cd8ec484483f112863",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-85000",
       "png": "detailed-85000.png",
-      "sha256": "a6f64b679642695ad180814c92cc96b9d6d97f61b9c261e605ae5954f2f97607",
+      "sha256": "84ff4cb9a29030ee401a43fe21cf47b77a3d6407a729e43b6e3f2e7945bd32f7",
       "width": 640,
       "height": 360
     },
     {
       "id": "half-rise-45000",
       "png": "half-rise-45000.png",
-      "sha256": "88cd3d6a82c13bdb8442df338d86446578daac4ce16863d2d820e896ae82bf06",
+      "sha256": "38554609b43fd91416306ebcb82b9e8b19a2fa626bdef5ceefaad2ccbb46d900",
       "width": 640,
       "height": 360
     },
     {
       "id": "weather-q3-54000",
       "png": "weather-q3-54000.png",
-      "sha256": "a932576565aaa68747456ed8f6b1a714b77e20c2487b919d874a986216dffc09",
+      "sha256": "e848742c179c8c36e4c8c2b2de965181a2bee2b5b40eadd220dc314db6d965a1",
       "width": 640,
       "height": 360
     }
   ],
   "source": {
-    "commit": "e8f49b73f4c92c72a10472c23cef270a79eb403b",
+    "commit": "fa9f2cb1c2d89475545c436bf365cd925586effc",
     "branch": "",
     "dirty": "",
-    "digest": "d117587c4d3d8e9581fa7cfc4b1a3e00d47a054b2899c59d68cbcb43458259e8"
+    "digest": "afee0d25edd51689cbb639dc0bcdb44c18460ed0031a875ddf053316a8ecd450"
   },
   "scope": "Fixed-clock software WebGL export; technical references, no artistic, live-motion, GPU-time or JOYING certification.",
   "browserVersion": "158.0.8127.36",
@@ -140,9 +140,9 @@
   "audioSha256": "c0160a5c95669def70cfe43feeca1c06b81117cf01f2b4e43d59f1ef59e02297",
   "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
   "approval": {
-    "reviewer": "independent-Codex-technical-inspection",
-    "reason": "Inspected eight frames from clean upstream e8f49b73f4c92c72a10472c23cef270a79eb403b on Chromium 158. Compared original source, old references, current upstream and difference images. The direct-terrain title, Teton skyline, reflections, half-rise and weather agree with the merged renderer and camera changes. Against the same upstream source on Chromium 156, all eight meet the original tolerances and all camera and audio states match. PR candidate images were excluded from the reference. Owner artistic verdict unreviewed.",
-    "at": "2026-11-25T18:42:20.296Z",
+    "reviewer": "independent-Codex-image-review",
+    "reason": "Independently inspected all eight frames from clean main fa9f2cb1c2d89475545c436bf365cd925586effc alongside the previous inspected images from e8f49b73f4c92c72a10472c23cef270a79eb403b and their absolute differences. Both runs used Chromium 158.0.8127.36, SwiftShader, identical controls and the same audio fixture. The two openings passed the prior tolerances. Six later views reflect the wider lens and camera movement merged in #162 and #164. Both terrain grids retain their mountain silhouettes, lake reflections, half-rise state and weather. This reference contains only clean upstream frames. Owner artistic verdict remains unreviewed.",
+    "at": "2026-11-30T12:24:14.692Z",
     "kind": "inspected-images",
     "artisticVerdict": "unreviewed"
   }

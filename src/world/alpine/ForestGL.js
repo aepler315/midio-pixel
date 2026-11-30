@@ -1,6 +1,7 @@
 import { CROWN_GLSL } from './ForestProfile.js';
 import { HORIZON_GLSL } from './TerrainOcclusion.js';
 import { CINEMATIC_LIGHTING_GLSL } from './CinematicLighting.js';
+import { SUMMIT_LIGHT_GLSL } from './SongprintAtmosphere.js';
 export { CROWN_GLSL, crownHalfWidth } from './ForestProfile.js';
 // Range v2 forest instances on the GPU (Task 10): near conifers as small
 // instanced meshes, the middle distance as instanced camera-facing
@@ -220,6 +221,7 @@ export function tourVertexShader(src, board) {
 const SHADE = /* glsl */`
   ${FOREST_DISTANCE_GLSL}
   ${CINEMATIC_LIGHTING_GLSL}
+  ${SUMMIT_LIGHT_GLSL}
   ${HORIZON_GLSL}
   // The grid (uGridOrigin/uGridExtent, for the baked horizon).
   ${DEFORM_GLSL}
@@ -281,6 +283,7 @@ const SHADE = /* glsl */`
     if (uCinematic.x > .5) {
       lit = base * (hemi * (0.55 + 0.45 * core) * gTreeOcc + cinematicKey(uLightColor) * key * mix(.6, 1.0, gTreeOcc) * receiverShadow);
     }
+    lit += base * uLightColor * (key * sunVis * gTreeOcc * receiverShadow * summitLight(world));
     // As the storm breaks, the same sunlit swathes as the ground beneath.
     lit += base * uLightColor * key * uStorm.z * opening * 0.85;
     // Thin crown edges transmit a solar backlight. Both real conifers and
@@ -584,6 +587,8 @@ export function createForest(THREE, placed, uniforms, { partitioned = true, fore
   const u = { ...uniforms, ...mistFlowUniforms(THREE, uniforms), uTime: uniforms.uTime || { value: 0 }, uForestKeep: uniforms.uForestKeep || { value: 1 },
     uOpeningCoverage: uniforms.uOpeningCoverage || { value: null },
     uFarForest: uniforms.uFarForest || { value: new THREE.Vector4() },
+    uSummitLight: uniforms.uSummitLight || { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSummitFalloff: uniforms.uSummitFalloff || { value: new THREE.Vector3() },
     uCinematic: uniforms.uCinematic || { value: new THREE.Vector4(0, 1, .5, .18) },
     uCinematicAir: uniforms.uCinematicAir || { value: new THREE.Vector4(1, 1, 0, 0) },
     uHorizon: uniforms.uHorizon || { value: null }, uHorizonSize: uniforms.uHorizonSize || { value: new THREE.Vector2() },

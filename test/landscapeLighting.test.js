@@ -9,7 +9,7 @@ import { createForest } from '../src/world/alpine/ForestGL.js';
 import { createSceneMaterial } from '../src/world/alpine/TerrainMaterial.js';
 import { RockStageGL } from '../src/world/alpine/RockStageGL.js';
 
-function receiver(viewExtra = {}) {
+function receiver(viewExtra = {}, preparedExtra = {}) {
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, .1, 100000);
   camera.position.set(0, 1000, 1000); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
   const scene = Object.assign(Object.create(RangeScene.prototype), { THREE, camera });
@@ -18,9 +18,31 @@ function receiver(viewExtra = {}) {
   const frame = { timeMs: 0, progress01: 0, music: rangeMusicState({}), qualityLevel: 0,
     scenicViewport: { nominalHeight: 720 }, light: { celestial: { xFrac: .7, yFrac: .08, body: 'sun', colorHex: '#ffffff', intensity: 1.6 },
       night01: 0, ambientMultiplier: 1, sky: { top: '#334455', horizon: '#778899', air: '#556677' } } };
-  const render = (light = {}, extra = {}) => { scene._setUniforms({ uniforms, view }, { ...frame, ...extra, light: { ...frame.light, ...light } }); return uniforms; };
+  const prepared = { uniforms, view, ...preparedExtra };
+  const render = (light = {}, extra = {}) => { scene._setUniforms(prepared, { ...frame, ...extra, light: { ...frame.light, ...light } }); return uniforms; };
   return { render, frame };
 }
+
+test('the summit opening stays on the drawn crown and releases its uniform after a seek', () => {
+  const { render } = receiver({}, { songprintLandmarks: [{ pointM: [3200, 1800, -700] }], waterLevelM: 200 });
+  const cue = { timeMs: 44000, familyIndex: 0, landmark01: .45, summitReach01: .65, summitLight01: .8 };
+  const frame = { performance: { songprintWeather: cue }, rise01: .5 };
+  const day = render({}, frame).uSummitLight.value.toArray();
+  assert.deepEqual(day.slice(0, 3), [3200, 1000, -700]);
+  assert.ok(day[3] > 0);
+  const night = render({ night01: 1 }, frame).uSummitLight.value.w;
+  assert.ok(night > 0 && night < day[3] / 3);
+  const storm = { amount: 1, flash: 0, wet01: .4, break01: 0 };
+  assert.equal(render({}, { ...frame, storm }).uSummitLight.value.w, 0);
+  assert.equal(render().uSummitLight.value.w, 0);
+  assert.deepEqual(render({}, frame).uSummitLight.value.toArray(), day);
+  const slotRise = { slotIds: ['floor', 'high'], grid: {
+    owners: [0, 1], tilesX: 2, tilesZ: 1, originM: [0, 0], tileM: 3200,
+  } };
+  const seam = receiver({}, { songprintLandmarks: [{ pointM: [3200, 1800, 0], slotId: 'high' }], waterLevelM: 200, slotRise });
+  const shared = seam.render({}, { ...frame, slotRise01: { high: 1 } }).uSummitLight.value;
+  assert.equal(shared.y, 1400, 'the drawn seam mixes the halfway floor rise and fully raised summit equally');
+});
 
 test('receiver ambient fades once without darkening sky radiance or accumulating across frames', () => {
   const { render } = receiver();

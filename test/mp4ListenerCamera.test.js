@@ -27,10 +27,21 @@ for (const outcome of ['complete', 'cancelled', 'error']) {
     const element = () => ({ hidden: false, classList: { contains: () => true, add() {} }, click() {} });
     const session = new VideoExportSession();
     let exported = false, restored = false;
+    const catalog = { allLoaded: true };
+    const inland = { allLoaded: true, songRange: { viewId: 'measured-summits' } };
+    const joined = outcome === 'complete';
+    const schedule = { occurrences: [{ viewId: 'catalog' }, ...(joined ? [{ viewId: 'measured-summits' }] : [])] };
+    const data = { worldId: 'range', terrain: joined ? inland : catalog, catalogApproach: catalog,
+      returningRangePending: true, completeRange: null };
+    data.returningRangeReady = Promise.resolve().then(() => {
+      data.completeRange = inland;
+      data.returningRangePending = false;
+      return inland;
+    });
     const context = vm.createContext({
       videoExportSession: session, reelSaver: { busy: false }, snapshotBusy: false,
       bulkExportArmed: false, bulkExportSize: null, bulkPresentation: null,
-      lastAudioBuffer: { duration: 12 }, lastTimelineData: { worldId: 'range' }, loadGen: 1,
+      lastAudioBuffer: { duration: 12 }, lastTimelineData: data, loadGen: 1, setTimeout, clearTimeout, IDENTITY_TERRAIN_GIVE_UP_MS: 30000,
       videoStatus: {}, videoDownload: element(), videoDownloadUrl: null,
       videoOutputSettings: () => ({ width: 640, height: 360, fps: 30 }),
       cameraStudioSettings: normalizeCameraStudioSettings({ enabled: true }), normalizeCameraStudioSettings,
@@ -40,7 +51,7 @@ for (const outcome of ['complete', 'cancelled', 'error']) {
       estimateMp4ExportBytes: () => 1, MAX_MP4_BUFFER_BYTES: 512 * 1024 * 1024,
       checkMp4ExportSupport: async () => {}, fullAnalysisPending: null, identityProvisional: data => !!(data?.opening || data?.identityPending),
       captureTourTerrainState: () => null, lastStartExtra: {}, lastSongSeed: 315,
-      cameraRun: null, activeCameraSchedule: null, currentCameraTourMode: () => 'off',
+      cameraRun: { scheduleFor: () => schedule }, activeCameraSchedule: schedule, currentCameraTourMode: () => 'off',
       paused: true, running: true, audioEngine: { nowMs: 5000, ctx: { state: 'suspended', suspend: async () => {} }, master: { gain: { value: 1 } } },
       loaderEl: element(), hudEl: element(), rangeNavigationEl: element(), renderer: { hudInFrame: false },
       rangePresentation: null, renderReadyPromise: Promise.resolve(), syncKeepAwake() {}, syncCameraStudio() {}, updatePauseButtonUI() {},
@@ -54,6 +65,7 @@ for (const outcome of ['complete', 'cancelled', 'error']) {
         context.bulkExportArmed = !!options.exportMode;
         context.sim = { songSeed: 315, worldId: data.worldId };
         if (options.exportMode) {
+          assert.equal(options.exportTerrain, joined ? inland : catalog, 'the recorded rail gets matching terrain');
           assert.equal(options.exportPresentation.freePixelMotion, false, 'MP4 honours the selected motion mode');
           assert.equal(options.exportPresentation.grid.id, 'medium', 'MP4 honours the live grid choice');
           Object.assign(context.canvas, { width: options.exportSize.w, height: options.exportSize.h });
@@ -73,6 +85,7 @@ for (const outcome of ['complete', 'cancelled', 'error']) {
     await context.renderSongMp4();
     assert.equal(exported, true);
     assert.equal(restored, true, context.videoStatus.textContent);
+    assert.equal(data.terrain, joined ? inland : catalog, 'arming an export preserves the live terrain');
     assert.equal(session.state.phase, outcome, context.videoStatus.textContent);
     assert.deepEqual(framing(), before);
   });

@@ -94,12 +94,12 @@ Lifecycle: when a change reaches a running page.
 | --- | --- | --- | --- | --- | --- | --- |
 | `landDance` | Land dance | 0–1 | `1` | Live | yes (advanced) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `rangeView` | Force a landscape view | text matching `^[A-Za-z0-9._-]{1,80}$` | automatic | Renderer restart | yes (developer) | Not saved; kept in the address bar so a reload or shared link reproduces it |
-| `songprintLandscape` | Returning summits | `0`, `1` | `off` | Next song | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
-| `songprintAtmosphere` | Recurring weather | `1`, `0` | `off` | Next song | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
+| `songprintLandscape` | Returning summits | `0`, `1` | `on` | Next song | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
+| `songprintAtmosphere` | Recurring weather | `1`, `0` | `on` | Next song | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 
 - `landDance` — How strongly the music moves ridges and drainages. 0 keeps the land still between growth steps. URL rule: `on` or empty is 1, `off` is 0, numbers clamp to 0–1, other text is 1. Inactive unless: Needs the 3D landscape renderer.
 - `rangeView` — Play every landscape against one catalog view instead of the song's own matches. Diagnostic: songs no longer choose their scenery. Inactive unless: Needs the 3D landscape renderer. The Teton highway tour forces its own view.
-- `songprintLandscape` — Use the Songprint to choose surveyed summits and shape their watershed. Follow tributaries through rock narrows, rapids, sediment bars and islands. Music-timed tours fly the valleys and cross passes at musical transitions. URL rule: `1` or `on` enables the experiment for the next song. Inactive unless: Needs the 3D landscape renderer.
+- `songprintLandscape` — Use the Songprint to choose surveyed summits and shape their watershed. Follow tributaries through rock narrows, rapids, sediment bars and islands. Music-timed tours fly the valleys and cross passes at musical transitions. URL rule: `0` or `off` disables it for the next song. Inactive unless: Needs the 3D landscape renderer.
 - `songprintAtmosphere` — Let recurring musical phrases thin valley mist and lift the wind. Strong returns can help an existing shower clear. Inactive unless: Needs the 3D landscape renderer.
 
 ## Performance

@@ -17,6 +17,13 @@ regression contract, not a freeze on intentional experiments.
 | Atmosphere | Smooth sky, weather episodes, valley mist, lighting, water and shadows; quality sheds selected work | Movement and grounded mist should support visible terrain; weather is music dependent. Still comparisons capture states, not temporal realism. |
 | Scale | Catalog sources retain source lattice/units; growth maps heights about one stable floor | No unrelated parallax, water, forest, fog or camera scale drift. Composite placement and relief are artistic transformations with recorded provenance. |
 
+On an ordinary upload or the sample, listen for a repeated phrase while
+watching the foreground and the skyline. The foreground should keep moving
+as the camera settles on the measured crown. A returning weather cue can
+light the high rock first and reach the wooded shoulders moments later.
+Check the crown early in a song while the land is still growing. Seeking
+back should recover its framing at the same heard time.
+
 Initial/partial/late Classic and Detailed, a held half-relief diagnostic and a
 quality-3 weather checkpoint form the small automatic corpus. A threshold pass
 means similarity within configured tolerances and valid render state. It cannot

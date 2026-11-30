@@ -59,10 +59,9 @@ import { scenicProjection, calibrateRangeMusic, rangeCameraCalibration, requeste
 import { applyGlacierUniforms, glacierErrors, glacierSample } from './GlacierField.js';
 import { riverChannelErrors } from './RiverChannel.js';
 import { frameSongprintLandmark } from './SongprintReveal.js';
-import { songprintMistArea } from './SongprintAtmosphere.js';
+import { songprintMistArea, weatherSummit } from './SongprintAtmosphere.js';
 import { compileSongprintOrbit, songprintOrbitPose } from './SongprintOrbit.js';
 import { compileInlandFlight, inlandFlightPose } from './InlandFlight.js';
-import { summitLandmarkIndex } from '../terrain/SongprintRail.js';
 import { buildRailFocus, songprintLandmarks } from './BuildFocus.js';
 import { flashScreenPoint, rainSeed01, stormKindRow } from './RangeStorm.js';
 import { forestWindAt } from './ForestWind.js';
@@ -70,7 +69,7 @@ import { createWetMask, fillWetRows, waterIndexSubsetPartsAsync } from './WaterS
 import { attachTerrainCulling, setChunks, setTerrainMaterial, subsetChunkTable } from './TerrainChunks.js';
 import { attachForestCulling, restoreForestCulling } from './ForestCulling.js';
 import { waterBoxes, vertexWaterBoxes, liftBounds, shiverBounds, mirrorScissor, waterScissor } from './MirrorScissor.js';
-import { LAND_RISE_START, SLOT_RISE_SLOTS, riseFromUniforms, risenHeight } from './LandRise.js';
+import { LAND_RISE_START, SLOT_RISE_SLOTS, riseFromUniforms, risenHeight, stageRisenHeight } from './LandRise.js';
 import { INLAND_SURFACE_STRIDE, stageSlotOwners } from './StageAssembly.js';
 import MASSIF_CATALOG from '../terrain/massifCatalogData.js';
 import { landRiseBase, landRiseCamera, landRiseFov } from './LandRiseCamera.js';
@@ -267,7 +266,7 @@ function createSlotRise(THREE, view, data, uniforms, catalog = MASSIF_CATALOG) {
   texture.needsUpdate = true;
   uniforms.uSlotOwner.value = texture;
   uniforms.uSlotFrame.value.set(grid.originM[0], grid.originM[1], grid.tileM, 1);
-  return { texture, slotIds: grid.slotIds, bytes: grid.owners.byteLength };
+  return { texture, grid, slotIds: grid.slotIds, bytes: grid.owners.byteLength };
 }
 
 /** Every program drawing a stage takes the slot path (useSlotRise). */
@@ -2637,8 +2636,14 @@ export class RangeScene {
     }
     if (orbitGain > 0) {
       const sample = orbit.kind === 'inland' ? inlandFlightPose : songprintOrbitPose;
+      const baseM = landRiseBase(p);
+      // The flight is surveyed at full relief. During a climb the camera and
+      // its subject must use the same local tile weights as the drawn rock.
+      const sinks = orbit.spine && p.slotRise?.grid && frame.rise01 < 1
+        ? slotSinks(p.slotRise.slotIds, frame, p.uniforms.uSlotSink.value) : null;
       pose = sample(pose, orbit, movement, {
-        heightAt: groundAt, waterLevelM: p.waterLevelM, baseM: landRiseBase(p), rise01: frame.rise01,
+        drawnHeight: sinks ? (x, y, z) => stageRisenHeight(p.slotRise.grid, sinks, baseM, x, y, z) : null,
+        heightAt: groundAt, waterLevelM: p.waterLevelM, baseM, rise01: frame.rise01,
         slotRise01: p.slotRise ? frame.slotRise01 : null, landmarks: p.songprintLandmarks ?? [], cue });
     }
     const resolved = { rail, proj, pose, tanX, tanY, cameraStudio: studioState };
@@ -2848,6 +2853,8 @@ export class RangeScene {
     }
     // Low banks follow source valleys; camera altitude cannot raise a fog plane.
     const rise01 = Number.isFinite(frame.rise01) ? clamp01(frame.rise01) : 1, baseM = landRiseBase(p);
+    // Shared with the shader and the light sampled at a summit on a slot seam.
+    const slotSink = p.slotRise ? slotSinks(p.slotRise.slotIds, frame, u.uSlotSink.value) : null;
     const flow = this._setMistFlow(p);
     const mp = mistParams({ rules: p.rules, waterLevelM: p.waterLevelM, heightRange: [u.uHeightRange.value.x, u.uHeightRange.value.y],
       tSec: frame.timeMs / 1000, calm01: 1 - (frame.music?.groove ?? 0),
@@ -2857,11 +2864,26 @@ export class RangeScene {
     const am = atmosphereMusic(frame.effects);
     const weather = frame.performance?.songprintWeather;
     let area = null;
-    if (weather && flow) {
+    u.uSummitLight.value.w = 0;
+    if (weather) {
       p.songprintLandmarks ??= songprintLandmarks(p.data, p.view, { waterLevelM: p.waterLevelM });
-      if (p.songprintLandmarks.length) {
-        const anchor = p.songprintLandmarks[summitLandmarkIndex(weather, p.songprintLandmarks.length)];
-        area = songprintMistArea(flow, anchor.pointM);
+      // Resolve once per encounter. Its point is also the stable cache key
+      // for the valley pocket. Backward seeks can resolve any cue directly.
+      let anchor = p.weatherAnchor;
+      if (!anchor || anchor.timeMs !== weather.timeMs || anchor.familyIndex !== weather.familyIndex || anchor.landmark01 !== weather.landmark01) {
+        anchor = p.weatherAnchor = { timeMs: weather.timeMs, familyIndex: weather.familyIndex, landmark01: weather.landmark01,
+          summit: weatherSummit(p, weather) };
+      }
+      if (anchor.summit) {
+        const { pointM } = anchor.summit;
+        area = songprintMistArea(flow, pointM);
+        const [x, y, z] = pointM, relief = y - baseM;
+        const drawnY = slotSink && p.slotRise.grid
+          ? stageRisenHeight(p.slotRise.grid, slotSink, baseM, x, y, z) : baseM + relief * rise01;
+        const light = (weather.summitLight01 || 0) * (1 - .78 * visibility(night)) * (1 - visibility(storm.amount)) * (1 - visibility(storm.flash));
+        u.uSummitLight.value.set(x, drawnY, z, 1.35 * light);
+        u.uSummitFalloff.value.set(1 / Math.max(100, 1.35 * (drawnY - baseM)),
+          1 / Math.max(1700, Math.min(6500, 3.4 * relief)), weather.summitReach01 || 0);
       }
     }
     if (area) u.uMistSongprint.value.set(...area, 1 - weather.mistDensityMul);
@@ -2892,8 +2914,6 @@ export class RangeScene {
     // All terrain grows from one world-space floor, including below-eye land.
     const sink = 1 - clamp01(Number.isFinite(frame.rise01) ? frame.rise01 : 1);
     u.uLandRise.value.set(sink, sink > 0 ? baseM : 0);
-    // A composed stage: each slot's own sink (LandRise.js, SLOT_RISE).
-    if (p.slotRise) slotSinks(p.slotRise.slotIds, frame, u.uSlotSink.value);
     p.riseGround?.setFrame({ rise01, baseM });
     this._setCloudUniforms(p, frame);
   }
