@@ -26,9 +26,13 @@ test('an inland region that misses its loading budget leaves the catalog view on
   const terrain = await prepareSongTerrain(profile, 77, [], { songprint, search: '', songRangeWaitMs: 20, fetchImpl });
   assert.ok(Date.now() - started < 4000, 'a slow region cannot hold playback');
   assert.equal(songRangeStats.late, before + 1);
-  assert.equal(terrain.songRange, null, 'the catalog view carries this play');
+  assert.equal(terrain.songRange, null, 'the catalog opens the recording');
   assert.ok(terrain.sceneByBiome.get(terrain.home)?.view, 'a scene is still on screen');
   release();
+  const inland = await terrain.whenComposed;
+  assert.ok(inland?.songRange, 'the late region remains available in this same play');
+  assert.equal(inland.sceneByBiome.get(inland.home).fallback.view.id, terrain.sceneByBiome.get(terrain.home).view.id);
+  assert.equal(terrain.songRange, null, 'CPU readiness alone cannot mutate the visible catalog');
 });
 
 test('a region built in time is the song’s own inland stage, the same on every build', async () => {

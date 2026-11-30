@@ -13,7 +13,7 @@
 // reason; the cast and music never wait on the GPU.
 import { travelSpans } from '../TravelSeam.js';
 import { buildRangeFrame, viewportState, scenicProjection, rangeSideFrame } from './RangeFrame.js';
-import { compileSceneRailPlan, sceneRailPlanFromSnapshot, withSceneRailPace } from '../terrain/SceneRailPlan.js';
+import { compileSceneRailPlan, joinInlandRange, sceneRailPlanFromSnapshot, withSceneRailPace } from '../terrain/SceneRailPlan.js';
 import { scenePoseAt, cameraBasis } from '../terrain/SceneTravel.js';
 import { loadTourPackage } from '../terrain/TourPackage.js';
 import { prepareTourTimeline } from '../terrain/TourRuntime.js';
@@ -315,6 +315,7 @@ export class RangePresentation {
     // Replays may reuse the load generation, but every reset supersedes
     // readiness loops that were preparing the previous song's views.
     this._readinessOwner = {};
+    this._returningRange = null;
     // Every song (a replay too) is a new crest timeline: asynchronous probe
     // results of the previous one, in flight or finished, are discarded.
     this._crestTimeline = (this._crestTimeline || 0) + 1;
@@ -437,6 +438,43 @@ export class RangePresentation {
       }
     }
     if (this.residency && previous && previous !== generation) this.residency.cancelGeneration(previous);
+  }
+
+  /** Prepare a late stage alongside the catalog that is playing. A stop,
+   * seek, renderer change or second recording invalidates the offer. */
+  offerReturningRange(ready, onAdmit) {
+    if (this.exportMode || this.forced || !this.enabled) return;
+    const owner = this._readinessOwner;
+    ready.then(terrain => {
+      if (!terrain || owner !== this._readinessOwner) return;
+      const view = terrain.sceneByBiome.get(terrain.home)?.view;
+      if (view?.songRange?.plan.inland) this._returningRange = { terrain, view, onAdmit };
+    }).catch(err => console.warn('[song range] keeping the catalog approach', err));
+  }
+
+  _admitReturningRange(mgr, heardMs) {
+    const arriving = this._returningRange;
+    if (!arriving) return;
+    const { view, terrain, onAdmit } = arriving;
+    if (this.failures.has(view.id)) {
+      this._returningRange = null;
+      return;
+    }
+    this._prepare(view);
+    if (!this.scene.isReady(view.id)) return;
+    const highWater = Math.max(heardMs, this.shots.heardThroughMs || 0);
+    const plan = joinInlandRange(this.railPlan, { view, home: terrain.home, mgr, heardMs: highWater });
+    this._returningRange = null;
+    if (!plan) return;
+    this.railPlan = plan;
+    this.sceneByBiome = terrain.sceneByBiome;
+    mgr.songTerrain = terrain;
+    mgr.songprintAdmittedMs = highWater;
+    this.shots.occurrences = plan.occurrences;
+    onAdmit(terrain, plan.snapshot, highWater, {
+      previous: mgr.landscapeScore ?? null, committedThroughMs: (mgr.tSec || 0) * 1000,
+      catalogViewId: plan.occurrences.at(-2)?.viewId,
+    });
   }
 
   _choiceFor(biome) {
@@ -907,6 +945,7 @@ export class RangePresentation {
     const inputs = this.frameInputs;
     if (!inputs?.sim?.biomes) { this.reason = 'no-frame-inputs'; return false; }
     const mgr = inputs.sim.biomes;
+    if (this._returningRange) this._admitReturningRange(mgr, inputs.sim.heardTimeMs ?? (mgr.tSec || 0) * 1000);
     // Replan the uncommitted tail when the song's sections change. The newest
     // request wins: an older worker is aborted, so its late reply never lands.
     this.shots.reach(inputs.sim.heardTimeMs ?? (mgr.tSec || 0) * 1000);
@@ -2075,6 +2114,7 @@ export class RangePresentation {
     this._releaseWater();
     this._releaseWaterEffects();
     this._readinessOwner = {};
+    this._returningRange = null;
     this._tourAbort?.abort();
     this._replanAbort?.abort();
     this._releaseScratch();

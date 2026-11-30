@@ -8,6 +8,7 @@ import { buildRangeFrame } from '../src/world/alpine/RangeFrame.js';
 import { compileLandscapeScore } from '../src/world/alpine/LandscapeScore.js';
 import { compileStorm } from '../src/world/alpine/RangeStorm.js';
 import { forestWindAt } from '../src/world/alpine/ForestWind.js';
+import { weatherSummit } from '../src/world/alpine/SongprintAtmosphere.js';
 
 const durationMs = 120000;
 const motif = (times, strength = .94) => ({
@@ -59,6 +60,38 @@ test('fog clears on independently timed matched returns, with strength from the 
   assert.equal(atStudio.familyIndex, atLive.familyIndex);
   assert.equal(clearing(gestureAt(frameAt(studio, 20000))), 0, 'first occurrence establishes the phrase');
   assert.equal(clearing(gestureAt(frameAt(live, 55000))), 0, 'the second recording keeps its own time');
+});
+
+test('a returning phrase opens the crown first, reaches the lower slopes and closes again', () => {
+  const biomes = manager({ print: songprint(motif([14000, 40000, 68000])), curves: energy(.72, .72, 0, durationMs) });
+  const sample = ms => gestureAt(frameAt(biomes, ms));
+  const before = sample(38500), arrival = sample(40000), spread = sample(41400), release = sample(43900);
+  assert.ok(before.summitReach01 < arrival.summitReach01 && arrival.summitReach01 < spread.summitReach01);
+  assert.ok(before.summitLight01 < arrival.summitLight01 && spread.summitLight01 < arrival.summitLight01);
+  assert.ok(release.summitReach01 < spread.summitReach01 && release.summitLight01 < spread.summitLight01);
+  assert.equal(sample(45000), null);
+  assert.equal(sample(68000).summitReach01, arrival.summitReach01);
+  assert.deepEqual(sample(40000), arrival, 'seeking across two returns restores the same opening');
+});
+
+test('the light and mist choose the copy of the measured massif at this encounter', () => {
+  const prepared = {
+    view: { songRange: { plan: { slots: [
+      { slotId: 'ridge-a', family: 'phrase-1', timeMs: 12000 },
+      { slotId: 'ridge-b', family: 'phrase-2', timeMs: 39000 },
+      { slotId: 'ridge-c', family: 'phrase-1', timeMs: 40000 },
+    ] } } },
+    data: { manifest: { landmarks: [
+      { localM: [100, 300], demGroundM: 1800 }, { localM: [700, 300], demGroundM: 1400 },
+      { localM: [9000, 2700], demGroundM: 1800 },
+    ] } },
+    songprintLandmarks: [{ pointM: [-900, 550, 200] }],
+  };
+  const cue = { familyIndex: 1, timeMs: 40000, landmark01: .95 };
+  assert.deepEqual(weatherSummit(prepared, cue), { slotId: 'ridge-c', pointM: [9000, 1800, 2700] });
+  assert.deepEqual(weatherSummit(prepared, { ...cue, timeMs: 12000 }), { slotId: 'ridge-a', pointM: [100, 1800, 300] });
+  assert.equal(weatherSummit(prepared, { ...cue, familyIndex: 3 }), prepared.songprintLandmarks[0]);
+  assert.equal(weatherSummit({ view: {}, songprintLandmarks: [] }, cue), null);
 });
 
 test('identical energy and terrain do not clear fog at a shuffled or unmatched return time', () => {

@@ -30,7 +30,7 @@ replaced by whole-song results: history and committed-time handoff keep already
 heard construction/weather/camera from jumping. Export APIs sample a fixed clock;
 these are useful for screenshots and cannot measure delivered live FPS.
 
-**Returning summits** is available under **Settings → Landscape**.
+**Returning summits** is enabled by default under **Settings → Landscape**.
 After the opening pass, a worker measures the full recording’s pitch-class motion.
 It emits a versioned 16-height outline and timed points for recurring 12-second
 passages. Pitch intervals give a transposed riff similar coordinates. Each
@@ -100,7 +100,11 @@ boundaries fall on musical transitions, smoothed energy paces travel between
 them, and the field of view stays fixed. At a timed summit encounter the
 planner checks the sightline against desktop and mobile terrain triangles.
 When an intervening ridge obscures the crown, it can ease the flight toward
-a nearby lookout and return to the valley after the cue. The original bounded orbit remains
+a nearby lookout and return to the valley after the cue. The camera eases its
+forward travel during the encounter and holds the crest in the upper half of
+the frame. The eye keeps its planned clearance above the drawn valley floor.
+The point it looks at follows the same interpolated tile rise as the terrain
+shader. The original bounded orbit remains
 available as a fallback if a composed flight cannot be admitted.
 Listener zoom, Camera Studio, authored rails and
 explicit tours have their own controls. Late
@@ -109,11 +113,14 @@ can use the complete descriptor from the start. Related arrangements can
 select different homes near a catalog boundary, and unrelated songs can
 share a peak.
 
-**Recurring weather**, in the same settings section, can run independently.
+**Recurring weather** starts enabled and can run independently.
 Its analysis retains groups of directly matched, non-overlapping phrases.
 The score selects a sparse set of returns from one family. The recording's
 dynamics scale the clearing of existing valley mist and a small gust in the
-scene's wind direction. Precipitation keeps its ordinary eligibility and
+scene's wind direction. A soft patch of direct light starts on the summit and
+expands down its shoulders, following the local relief. The rock, trees and
+reflected terrain sample the same patch in world metres. Night and overcast
+reduce its intensity. Precipitation keeps its ordinary eligibility and
 onset. A strong return near the end of an eligible storm can shorten the
 existing rain fade. Playback, seeking and export sample these gestures on the
 heard clock.

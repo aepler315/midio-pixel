@@ -1,4 +1,5 @@
 import { clamp01, smoothstep } from '../../utils/math.js';
+import { summitLandmarkIndex } from '../terrain/SongprintRail.js';
 
 const GATHER_MS = 3000;
 const RELEASE_MS = 5000;
@@ -41,6 +42,46 @@ export function songprintMistArea(field, pointM) {
   landmarks.set(pointM, area ? Object.freeze(area) : null);
   return landmarks.get(pointM);
 }
+
+/** The measured flight can pass the same surveyed massif in a second
+ * location. Light that copy at its encounter, using the landmark recorded
+ * alongside the slot at assembly. Other views keep their phrase's crest. */
+export function weatherSummit(prepared, cue) {
+  const slots = prepared.view.songRange?.plan?.slots;
+  const marks = prepared.data?.manifest?.landmarks;
+  let best = -1, distanceMs = Infinity;
+  if (slots && marks) {
+    const family = 'phrase-' + cue.familyIndex;
+    for (let i = 0; i < slots.length; i++) {
+      const distance = Math.abs(slots[i].timeMs - cue.timeMs);
+      if (slots[i].family === family && distance < distanceMs && marks[i]?.localM && Number.isFinite(marks[i].demGroundM)) {
+        best = i;
+        distanceMs = distance;
+      }
+    }
+  }
+  if (best >= 0) {
+    const { localM: [x, z], demGroundM: y } = marks[best];
+    return { pointM: [x, y, z], slotId: slots[best].slotId };
+  }
+  const landmarks = prepared.songprintLandmarks;
+  return landmarks?.[summitLandmarkIndex(cue, landmarks.length)] ?? null;
+}
+
+// One soft patch of direct light. Its leading edge meets high spurs before
+// gullies at the same distance. Rising land, crowns and reflected land all
+// use the drawn world metres of the same frame.
+export const SUMMIT_LIGHT_GLSL = /* glsl */`
+  uniform vec4 uSummitLight;    // drawn crown xyz, added direct key strength
+  uniform vec3 uSummitFalloff;  // inverse vertical span, inverse radius, front
+  float summitLight(vec3 world) {
+    if (uSummitLight.w <= 0.0) return 0.0;
+    vec2 offset = (world.xz - uSummitLight.xz) * uSummitFalloff.y;
+    float drop = max(0.0, uSummitLight.y - world.y) * uSummitFalloff.x;
+    float distanceFromCrown = drop + dot(offset, offset);
+    return uSummitLight.w * (1.0 - smoothstep(uSummitFalloff.z, uSummitFalloff.z + .32, distanceFromCrown));
+  }
+`;
 
 function phraseDynamics(read, curves, timeMs) {
   let sum = 0, peak = 0, power = 0, rmsSamples = 0;
@@ -114,5 +155,10 @@ export function songprintWeatherAt(gestures, timeMs) {
     timeMs: cue.timeMs,
     mistDensityMul: 1 - .38 * amount,
     windGust01: .7 * amount,
+    summitLight01: amount,
+    // The crown catches first. The lower shoulders keep opening into the
+    // first sustained notes while the light at the crown is already fading.
+    summitReach01: smoothstep(cue.startMs, cue.timeMs + 1400, timeMs)
+      * (1 - smoothstep(cue.timeMs + 1700, cue.endMs, timeMs)),
   });
 }

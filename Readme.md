@@ -8,15 +8,14 @@ Current presentation has one look, Cinematic, at five terrain grids from Classic
 
 Hosting: supermaudio.com is GitHub Pages building `main` directly, so every push to `main` deploys on its own (see [Local validation and publishing](docs/local-validation.md)). The current limits are documented in [the validation matrix](docs/test-matrix.md).
 
-Drop a song and watch The Range carry the music. Midio Pixel is a
-browser music visualizer with moving landscapes and musical effects. Your
-original recording supplies the sound; its analysed rhythm, pitch, energy,
-and structure drive the scenery. **Play a sample** plays the authored song
-*Proof*, rendered to audio in the browser.
+Drop a recording and fly through a pixel landscape shaped by its music.
+A phrase can take you past a surveyed summit and bring its silhouette back
+from another approach. In the valley, a bend in the river and the trees
+slipping past the camera give you a sense of the distance travelled.
+**Play a sample** takes the same flight with *Proof*, rendered to audio in
+the browser. Your own recordings play with their original sound.
 
-Every song plays in **Landscape**, The Range on real terrain. Once a song is
-analysed it starts straight away, in a version of Landscape tailored to it.
-Landscape uses Uniform pixel scaling.
+Every song opens in **Landscape** with Uniform pixel scaling.
 
 The root app uses plain JavaScript modules and Web Audio, with Canvas 2D
 composition and **Range v2** WebGL2 scenery. If that scenery cannot load or
@@ -69,16 +68,16 @@ playback. Every song plays its own audio.
 
 ### Returning summits and recurring weather
 
-Open **Settings → Landscape** before loading a song. Turn on **Returning summits**
-to build a region of connected ranges, river valleys, gorges and wooded
-foothills from the song's harmonic outline, with two measured summits that
-return through the song. With **Camera tours** set to **Music-timed tours**, the
-camera flies low along the rivers and climbs over passes for wider views.
-Musical transitions change what it approaches and the song's energy sets the
-pace. Turn on
-**Recurring weather** to give a recurring phrase a valley-mist clearing and wind
-gesture shaped by that recording. The two controls work independently and
-apply to your next song.
+**Returning summits** and **Recurring weather** start enabled. The recording's
+harmonic outline and dynamics help choose surveyed mountain shapes. When its
+timing supports a measured flight, the camera follows a connected watershed.
+It eases through a summit encounter with the crown just above the centre of
+the frame while nearby slopes keep moving. When a musical figure returns,
+light can spread from a crest onto the shoulders below as the valley mist thins.
+
+Both controls are in **Settings → Landscape** and apply to the next song.
+You can change either independently. On a slow first load, a catalog landscape
+can open while the song's inland range prepares.
 
 ## Your music library
 

@@ -9,7 +9,7 @@ import { dualSummitsSelection } from '../src/world/alpine/DualSummitsMusic.js';
 const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const start = main.indexOf('function offerWorldsThenStart(');
 const fn = (name) => { const at = main.indexOf(`function ${name}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-const source = [main.slice(start, main.indexOf('\n}\n', start) + 3), fn('noteLibrarySongWorld'), fn('withSignatureSource')].join('\n');
+const source = [main.slice(start, main.indexOf('\n}\n', start) + 3), fn('noteLibrarySongWorld'), fn('withSignatureSource'), fn('trackReturningRange')].join('\n');
 const profile = { version: 2, watch: { drive: .7, onset: .55, texture: .6, arc: .7, contrast: .6 } };
 
 function element(hidden) {
@@ -84,7 +84,7 @@ test('a restored recording sends the full print to its landscape and only its sk
   context.offerWorldsThenStart(data, { localTrack: { key: 'test' } });
   await context.pendingWorldStart.terrainReady;
   assert.deepEqual(planned.songprint, songprint);
-  assert.equal(planned.songRangeWaitMs, context.IDENTITY_SONG_RANGE_WAIT_MS);
+  assert.equal(planned.songRangeWaitMs, undefined, 'a cold measured recording uses the ordinary foreground budget');
   assert.deepEqual(data.songIdentity.songprint, songprint);
   assert.deepEqual(calls[0].record.songprint, { version: songprint.version, skyline: songprint.skyline });
 });

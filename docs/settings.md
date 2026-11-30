@@ -13,8 +13,8 @@ before it and where each mechanism went.
   playing). A jump bar moves between the sections that have menu settings —
   Appearance, Camera, Landscape and Audio & playback, plus Diagnostics.
 - **Landscape** offers **Returning summits** and **Recurring weather**.
-  Both are experimental and apply to the next recording. Each has its own
-  control, so you can change the atmosphere with the standard camera and terrain.
+  Both start enabled. You can turn either one off for the next recording. A measured
+  returning phrase can clear mist even when you choose the ordinary catalog terrain.
 - **Menu visibility** follows the basic tier in the registry. Engineering
   settings remain available through Diagnostics and existing compatible links.
 - **When a change applies** is shown on every setting that is not immediate:

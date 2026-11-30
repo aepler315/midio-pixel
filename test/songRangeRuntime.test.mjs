@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { songRangeChoice, songRangeStats, prepareSongTerrain } from '../src/world/terrain/RangeLibrary.js';
 import { planSongScenes } from '../src/world/terrain/SongScenePlan.js';
+import { sceneRailPlanFromSnapshot } from '../src/world/terrain/SceneRailPlan.js';
+import { landscapeScoreFor } from '../src/world/alpine/LandscapeScore.js';
 import { RangePresentation } from '../src/world/alpine/RangePresentation.js';
 import { sceneViewErrors } from '../src/world/terrain/SceneCatalog.js';
 import { prepareTerrainAssets } from '../src/world/alpine/RangeAssets.js';
@@ -122,4 +124,56 @@ test('a replay retries a composed range that failed in the previous generation',
   p.setSong({ terrain, mgr, generation: 2 });
   assert.equal(p.failures.size, 0);
   assert.equal(p.railPlan.occurrences[0].viewId, stage.id, 'the new plan asks for the composed range again');
+});
+
+test('a late region joins on a heard boundary, restores across seeks, and respects cancellation and admission', async () => {
+  const catalog = { id: 'a', biome: 'ALPINE' }, other = { id: 'b', biome: 'FOREST' };
+  const choices = new Map([['ALPINE', { view: catalog }], ['FOREST', { view: other }]]);
+  const opening = { home: 'ALPINE', sceneByBiome: choices };
+  const view = { id: 'inland', songRange: { plan: { inland: true } } };
+  const range = { ...opening, songRange: { stage: { inland: true, principal: 'B1', companion: 'H1',
+    slots: [{ slotId: 'B1', row: 'back' }, { slotId: 'H1', row: 'horizon' }] } },
+    sceneByBiome: new Map([['ALPINE', { view, songRange: true, fallback: choices.get('ALPINE') }]]) };
+  const p = new RangePresentation({ mode: 'v2', shots: false, catalog: { views: [catalog, other] } });
+  const mgr = { durationMs: 40000, sections: [{ profile: 'ALPINE', startMs: 0 }, { profile: 'FOREST', startMs: 15000 }],
+    songSeed: 7, world: {}, tSec: 14, energyCurves: { globalEnergyNorm: () => .5 },
+    conductor: { timeline: [], barGrid: [{ ms: 14000 }, { ms: 16000 }] }, songTerrain: opening };
+  const fresh = () => p.setSong({ terrain: opening, mgr, generation: 1 });
+  let resolved, history, applied = 0, gpuReady = false;
+  const onAdmit = (_terrain, _plan, _time, scoreHistory) => { applied++; history = scoreHistory; };
+  fresh();
+  p.offerReturningRange(new Promise(resolve => { resolved = resolve; }), onAdmit);
+  fresh();
+  resolved(range);
+  await Promise.resolve();
+  assert.equal(p._returningRange, null, 'a stage from an older renderer cannot land');
+  p.scene = { isReady: () => gpuReady, prepared: new Map() };
+  p._prepare = () => {};
+  p.offerReturningRange(Promise.resolve(range), onAdmit);
+  await Promise.resolve();
+  landscapeScoreFor(mgr);
+  const openingProgress = p.railPlan.railStateAt(p.railPlan.occurrences[0].id, 14500).progress01;
+  p.deferred.set(view.id, Date.now() + 100);
+  p._admitReturningRange(mgr, 13800);
+  assert.equal(mgr.songTerrain, opening, 'temporary denial preserves the catalog');
+  assert.equal(applied, 0);
+  p.deferred.clear();
+  gpuReady = true;
+  p._admitReturningRange(mgr, 14000);
+  assert.equal(applied, 1);
+  assert.equal(mgr.songTerrain, range);
+  const liveScore = landscapeScoreFor(mgr);
+  const restoredScore = landscapeScoreFor({ ...mgr, landscapeHistory: history });
+  for (const ms of [8000, 14500, 16200, 24000]) {
+    assert.deepEqual(liveScore.at(ms), restoredScore.at(ms), 'seek restores terrain growth and camera cues at ' + ms);
+  }
+  const restored = sceneRailPlanFromSnapshot(p.cameraSchedule);
+  assert.equal(restored.selectionAt(14999).to.viewId, 'a');
+  assert.equal(restored.railStateAt(restored.occurrences[0].id, 14500).progress01, openingProgress);
+  const transition = restored.selectionAt(16000);
+  assert.equal(transition.from.viewId, 'a');
+  assert.equal(transition.to.viewId, 'inland');
+  assert.ok(transition.transition01 > 0 && transition.transition01 < 1);
+  assert.equal(restored.selectionAt(18000).from.viewId, 'inland');
+  assert.equal(restored.selectionAt(1000).from.viewId, 'a');
 });

@@ -36,37 +36,39 @@ export function materialPin(m) {
 // embed (restoring the old comment text reproduces the previous pins exactly).
 // The localized Songprint mist field adds uMistSongprint to the shared
 // uniforms and updates the fragments that shade the forest.
+// The heard-time summit light adds a world-space crown and falloff to the
+// names; the shared colour fragments apply them to the direct key only.
 // These pins record shader/render-state contracts; actual driver compilation
 // and visual evidence are recorded separately, not inferred from a hash.
 // Creation order: mesh, meshDepth, meshCore, meshCoreDepth, board, boardDepth.
 export const MAIN_PINS = {
   "partitioned": [
-    "403b780ec35cce426e33678d6d2b1a7dc9e12c8ee04e0feedf37956da56e9157",
-    "1191986638a89f6f2e2e3086465a42616ef3d89ba8d32f85342a812ef9525154",
-    "6dda44b781431103d63da73eb7e877d944b4ecc7ef6ad9ea769639be76bc9de8",
-    "b381d8d43e2c90bff8d95dd48ccf75e793a4abbd36061ee71d79e76054a62694",
-    "53e9ce04cd4ce932c3456b3242b1f246398ef7344b6385cdecd60e901376b743",
-    "aeeb9c89fa3a0dbf96e7d1846fc8fa879d8aa3bc7d8e0a2ba26761ea21611159"
+    "da17979c77087094d74007d6d915a7256b24c47629490218bf4c0700d302ee87",
+    "41806d25ba62b1b80f96859468c881a81d576b566160282393ce7c01082c76f0",
+    "2b511dd8a388f4d2569d4d6cff57760cbf1b9641f80d3c044c0b067db3e74ca5",
+    "d6210b426b1a1ecd889ae2838ad283b13ff5de394cb27752a609ffa5e16a253c",
+    "ae13cb272b5ca66b96fbe376ed05583d01b3b1c0c8b71dde339a680d7d55b015",
+    "e8a39bae924f7edae7ec3486df6859036444cbaa6af34fa0ae32bb41bff73576"
   ],
   "partitioned debug": [
-    "0813d24ba1d1b95dda3c79a7808b0a279c658e8bf28195806491b3636096d401",
-    "1191986638a89f6f2e2e3086465a42616ef3d89ba8d32f85342a812ef9525154",
-    "cc0d9dffd09ae3150db2818ea9ae7096fd065c9f2f23acd05ed5325f8ee79a74",
-    "b381d8d43e2c90bff8d95dd48ccf75e793a4abbd36061ee71d79e76054a62694",
-    "4539422f3e1cc183a1404806df7ec032941cd26cf273a59950f20dfcfa8fa884",
-    "aeeb9c89fa3a0dbf96e7d1846fc8fa879d8aa3bc7d8e0a2ba26761ea21611159"
+    "97b0ec9fb638dca49589b342cc4ce844b0d4a1068ef97bb6c9fc7f81701f1fbe",
+    "41806d25ba62b1b80f96859468c881a81d576b566160282393ce7c01082c76f0",
+    "79f8d5b613fd1739ffff92dd7ac80947d47d9f02bfdd3c90fab29f2650b93bee",
+    "d6210b426b1a1ecd889ae2838ad283b13ff5de394cb27752a609ffa5e16a253c",
+    "cb0495c79bf213ca5db576eff95f37844c299b6f6a6f7a5a1ce52f3bab7d131c",
+    "e8a39bae924f7edae7ec3486df6859036444cbaa6af34fa0ae32bb41bff73576"
   ],
   "plain": [
-    "90ff22387fefb48241d4df539dc98e4de522ecea1e8ceb4d41541e16ab1db6f5",
-    "1191986638a89f6f2e2e3086465a42616ef3d89ba8d32f85342a812ef9525154",
-    "1cad48f993f7ee123caa2dc7a6649d866ebf988d09a9429d93e6c082e8d69a9f",
-    "aeeb9c89fa3a0dbf96e7d1846fc8fa879d8aa3bc7d8e0a2ba26761ea21611159"
+    "383153db229263f62e9f14b1014177cf78f3da95ecf414ab1756836fcb01315a",
+    "41806d25ba62b1b80f96859468c881a81d576b566160282393ce7c01082c76f0",
+    "2226163c5a2e5389a8c38c3c3582f9407a28046a5b77a7e66f34f584e647f693",
+    "e8a39bae924f7edae7ec3486df6859036444cbaa6af34fa0ae32bb41bff73576"
   ],
   "plain debug": [
-    "bde29446ff3c0c363c2e202a3d5ca612024bf17dc4ed3874df068f812aa53691",
-    "1191986638a89f6f2e2e3086465a42616ef3d89ba8d32f85342a812ef9525154",
-    "e485dc81538715b9ae61d0778948fc874be45bea025bc6ef9deaa248cb9d582a",
-    "aeeb9c89fa3a0dbf96e7d1846fc8fa879d8aa3bc7d8e0a2ba26761ea21611159"
+    "b9e190461772259523abe9d4819aec3ee38d120f01e0058210878ec4bf5793c7",
+    "41806d25ba62b1b80f96859468c881a81d576b566160282393ce7c01082c76f0",
+    "1219ef1ffd82e5f9e1df257a4ae8bee8fb4b7d893fb76bed2ead0ffedd99967f",
+    "e8a39bae924f7edae7ec3486df6859036444cbaa6af34fa0ae32bb41bff73576"
   ]
 };
 export const PIN_OPTIONS = [['partitioned', {}], ['partitioned debug', { forestDebug: true }], ['plain', { partitioned: false }], ['plain debug', { partitioned: false, forestDebug: true }]];

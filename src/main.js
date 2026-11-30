@@ -1554,9 +1554,9 @@ function offerWorldsThenStart(data, extra = {}) {
     const pendingForRange = pendingWorldStart;
     const exporting = !!(extra.exportMode || readBulkExportFromUrl());
     const signature = dualSummitsSelection({ durationMs: data.durationMs, sourceSha256: data.sourceSha256 });
-    // Give an identified Songprint composition the same loading budget on a cold
-    // start as on the opening-to-full handoff. Exports wait for all its assets.
-    const rangeWaitMs = exporting ? Infinity : landscapePrint ? IDENTITY_SONG_RANGE_WAIT_MS : undefined;
+    // A cold play can open on the matched catalog while its inland stage
+    // builds. An export waits for that stage before drawing frame zero.
+    const rangeWaitMs = exporting ? Infinity : undefined;
     // Only the latest preparation may land: a provisional look's terrain
     // that resolves after the whole-song identity's must not replace it.
     const terrainToken = data.terrainToken = {};
@@ -1590,7 +1590,8 @@ function offerWorldsThenStart(data, extra = {}) {
     // export waits for every biome, so its frames never depend on load timing.
     const mine = pendingWorldStart, worldId = extra.continuationWorldId || DEFAULT_WORLD_ID;
     const ready = mine.terrainReady.then((t) => (exporting && t?.whenAll ? t.whenAll.then(() => t) : t));
-    const terrainBudget = landscapePrint ? IDENTITY_TERRAIN_GIVE_UP_MS : BIOME_WAIT_MS;
+    if (landscapePrint && !exporting) trackReturningRange(data, terrainToken, mine.terrainReady);
+    const terrainBudget = BIOME_WAIT_MS + (mine.waitedForTerrainLyrics ? LYRICS_START_WAIT_MS : 0);
     const terrainWait = exporting ? ready : Promise.race([ready, new Promise((r) => setTimeout(r, terrainBudget))]);
     // A provisional look is held back briefly for the whole song: preparing
     // a scene is the heaviest work a start does, and building the opening's
@@ -1617,6 +1618,16 @@ function offerWorldsThenStart(data, extra = {}) {
     coverStart();
     confirmWorld(data.worldId || lastWorldId || DEFAULT_WORLD_ID);
   }
+}
+
+function trackReturningRange(data, token, ready) {
+  data.returningRangePending = true;
+  data.returningRangeReady = ready.then(terrain => terrain?.whenComposed ?? terrain).then(terrain => {
+    if (data.terrainToken !== token) return null;
+    data.returningRangePending = false;
+    data.completeRange = terrain?.songRange ? terrain : null;
+    return terrain;
+  });
 }
 
 function noteLibrarySongWorld(localTrack, profile, seed, songprint) {
@@ -1727,13 +1738,21 @@ function beginBulkExport({ width, height, presentation: override, qualityLevel =
   // An export is the whole song: never render one from its opening alone.
   if (identityProvisional(lastTimelineData)) throw new Error('Still analysing the whole song. Try the export again in a few seconds.');
   if (lastTimelineData.terrain && !lastTimelineData.terrain.allLoaded) throw new Error('Still loading the song\'s biomes. Try the export again in a few seconds.');
+  // A saved run can include a catalog approach, a crossing, or only the
+  // inland range. Pair its camera with the terrain it actually played.
+  const schedule = cameraSchedule === undefined ? cameraRun?.scheduleFor(cameraScheduleKey()) || null : cameraSchedule;
+  const fullRange = lastTimelineData.completeRange;
+  if (!schedule && lastTimelineData.returningRangePending) throw Error('The song’s measured range is still loading.');
+  const useFull = fullRange && (!schedule || schedule.occurrences?.some(o => o.viewId === fullRange.songRange.viewId));
+  const exportTerrain = useFull ? fullRange : lastTimelineData.catalogApproach ?? lastTimelineData.terrain;
   const extra = {
     playBuffer: lastAudioBuffer || undefined,
     exportMode: true,
     // Export frames disable listener input. Keep its shared zoom intact so
     // completion, cancellation and failed preparation can resume that framing.
     keepUserCamera: true,
-    cameraSchedule: cameraSchedule === undefined ? cameraRun?.scheduleFor(cameraScheduleKey()) || null : cameraSchedule,
+    cameraSchedule: schedule,
+    exportTerrain,
     cameraTourMode: cameraTourMode ?? currentCameraTourMode(),
     cameraStudioSettings: normalizeCameraStudioSettings(cameraStudio),
     exportSize: size,
@@ -1826,7 +1845,7 @@ function startConfirmedWorld(pending, id) {
 /** Name the real ranges behind The Range (RangeCaption.js): one caption per
  *  biome the song travels through, or one for the song's single range. */
 function applyRangeCaptions(timelineData, exportMode) {
-  const terrain = timelineData.terrain || null;
+  const terrain = sim.biomes?.songTerrain ?? timelineData.terrain ?? null;
   const kind = getWorld(sim.worldId)?.kind;
   const lengthOf = (p) => (p?.spacingM > 0 && p.angles?.length > 1 ? p.spacingM * (p.angles.length - 1) : 0);
   const captionFor = (range, ridges, profiles, biome) => {
@@ -1928,7 +1947,7 @@ function startTimeline(timelineData, extra = {}) {
   const songprint2D = (extra.exportPresentation?.songVisualization ?? timelineData.songVisualization) === 'songprint2d';
   const previousPresentation = rangePresentation;
   lastStartExtra = { ...extra, automaticTicket: undefined, continuationWorldId: undefined, onAutomaticStart: undefined,
-    cameraSchedule: undefined, cameraTourMode: undefined, cameraStudioSettings: undefined, cameraRunIntent: undefined, exportMode: false, exportSize: null, exportPresentation: undefined, exportQualityLevel: undefined, beforePlayback: undefined, chapterState: null, keepAudio: false, keepPerfLevel: false, startAtMs: 0, startAtWallMs: 0, keepUserCamera: false, heardTours: undefined };
+    cameraSchedule: undefined, cameraTourMode: undefined, cameraStudioSettings: undefined, cameraRunIntent: undefined, exportMode: false, exportSize: null, exportTerrain: undefined, exportPresentation: undefined, exportQualityLevel: undefined, beforePlayback: undefined, chapterState: null, keepAudio: false, keepPerfLevel: false, startAtMs: 0, startAtWallMs: 0, keepUserCamera: false, heardTours: undefined };
   // The world decides the presentation, before anything below reads it.
   timelineData.worldId = resolveWorldId(timelineData.worldId || lastWorldId || DEFAULT_WORLD_ID);
   // A new song picks up renderer-lifecycle settings changed since the
@@ -1949,6 +1968,14 @@ function startTimeline(timelineData, extra = {}) {
   }
   const fromUrl = exportModeFlag ? null : readBulkExportFromUrl();
   const exportMode = !!(exportModeFlag || fromUrl);
+  const selectedTerrain = extra.exportTerrain ?? timelineData.terrain;
+  // Export may apply its own biome/tour policy. The terrain packages and
+  // maps are shared, while the run's policy fields stay on its copy.
+  const songTerrain = exportMode && selectedTerrain ? { ...selectedTerrain } : selectedTerrain;
+  const joinedHistory = timelineData.rangeApproachHistory;
+  const heardApproach = joinedHistory && selectedTerrain === timelineData.completeRange &&
+    (!exportMode || extra.cameraSchedule?.occurrences?.some(o => o.viewId === joinedHistory.catalogViewId));
+  const chapterState = extra.chapterState || (timelineData.chapterState?.seed === (seedOverride ?? null) ? timelineData.chapterState : null);
   const waitForLandscape = !exportMode && rangePresentation?.enabled
     && getWorld(timelineData.worldId || lastWorldId || DEFAULT_WORLD_ID)?.kind === 'alpine';
   // Freeze a retained recording before world construction. It resumes at
@@ -2024,7 +2051,7 @@ function startTimeline(timelineData, extra = {}) {
   // Seed: explicit replay override, otherwise the song-derived default.
   const pinned = seedOverride !== undefined ? seedOverride : null;
   try {
-    applyTerrainTourPolicy(timelineData.terrain, currentCameraTourMode(), getWorld(timelineData.worldId)?.kind);
+    applyTerrainTourPolicy(songTerrain, currentCameraTourMode(), getWorld(timelineData.worldId)?.kind);
     sim = new Simulation(conductor, paramBus, {
       bpm: timelineData.bpm || 120,
       rangeListening,
@@ -2066,17 +2093,17 @@ function startTimeline(timelineData, extra = {}) {
       worldId: timelineData.worldId || lastWorldId || DEFAULT_WORLD_ID,
       // The song's matched real range, if it loaded; Simulation falls back to
       // the bundled Tetons, and uses real terrain only in alpine-kind worlds.
-      terrainProfiles: timelineData.terrain?.profiles || null,
-      songTerrain: timelineData.terrain || null,
+      terrainProfiles: songTerrain?.profiles || null,
+      songTerrain: songTerrain || null,
       prewarmScenery: !songprint2D,
       // Live seeks keep the moments the full print became available. Exports
       // have the full print from frame zero, including on their first draw.
-      songprintAdmittedMs: exportMode ? 0 : timelineData.songprintAdmittedMs ?? 0,
+      songprintAdmittedMs: exportMode && !heardApproach ? 0 : timelineData.songprintAdmittedMs ?? 0,
       songprintAtmosphere: timelineData.songprintAtmosphere === true,
       songprintWeatherPrint: timelineData.songIdentity?.songprint ?? null,
       songprintWeatherAdmittedMs: exportMode ? 0 : timelineData.songprintWeatherAdmittedMs ?? 0,
       residency: sharedResidency(),
-      chapterState: extra.chapterState || (timelineData.chapterState?.seed === pinned ? timelineData.chapterState : null),
+      chapterState: heardApproach ? { ...chapterState, landscapeHistory: joinedHistory } : chapterState,
     });
   } catch (err) {
     console.error('[world build failed]', err);
@@ -2169,13 +2196,24 @@ function startTimeline(timelineData, extra = {}) {
   renderer = createPresentingRenderer({ canvas, mode: songprint2D ? 'canvas' : rendererMode, presentation: effectivePresentation(),
     residency: sharedResidency(), voxelRange });
   if (rangePresentation) {
-    rangePresentation.setSong({ terrain: timelineData.terrain || null, mgr: sim.biomes, generation: loadGen, exportMode,
+    rangePresentation.setSong({ terrain: songTerrain || null, mgr: sim.biomes, generation: loadGen, exportMode,
       cameraContinuation: extra.chapterState?.cameraTours || (exportMode ? null : cameraRun?.tourContinuation()) || null,
       ...cameraSongOptions(cameraRun, cameraScheduleKey(timelineData.worldId), exportMode ? 'export' : extra.cameraRunIntent,
         exportMode ? extra.cameraSchedule ?? null : undefined),
       requestedMultiplier: requestedRailPace });
     activeCameraSchedule = rangePresentation.cameraSchedule;
     if (!exportMode && activeCameraSchedule) cameraRun.install(cameraScheduleKey(timelineData.worldId), activeCameraSchedule);
+    const arrivingRange = timelineData.terrain?.whenComposed ?? timelineData.returningRangeReady;
+    if (!exportMode && arrivingRange && !timelineData.terrain?.songRange) {
+      rangePresentation.offerReturningRange(arrivingRange, (terrain, schedule, admittedMs, history) => {
+        timelineData.rangeApproachHistory = history;
+        timelineData.catalogApproach = timelineData.terrain;
+        timelineData.songprintAdmittedMs = admittedMs;
+        timelineData.terrain = terrain;
+        activeCameraSchedule = cameraRun.install(cameraScheduleKey(timelineData.worldId), schedule);
+        applyRangeCaptions(timelineData, false);
+      });
+    }
     renderer.rangePresentation = rangePresentation;
   }
   // An exported frame is the picture, not the player: no seekbar strip.
@@ -2762,10 +2800,11 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
   // Freeze learned settings for both cache identity and the analysis itself.
   const analysisGroove = new GrooveFingerprint(groove.toJSON());
   const songprintLandscapeEnabled = settings.get('songprintLandscape') === 'on';
-  const songprintPhrases = settings.get('songprintAtmosphere') === true;
+  const songprintAtmosphere = settings.get('songprintAtmosphere') === true;
+  const songprintPhrases = songprintLandscapeEnabled || songprintAtmosphere;
   const songVisualization = settings.get('songVisualization');
   const songprintFable = songVisualization === 'songprint2d';
-  const songprint = songprintLandscapeEnabled || songprintPhrases || songprintFable;
+  const songprint = songprintPhrases || songprintFable;
   showProgress('Reading file…');
   try {
     await bootAudio();
@@ -3004,7 +3043,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     if (isStale()) return;
     data.songVisualization = songVisualization;
     data.songprintLandscapeEnabled = songprintLandscapeEnabled;
-    data.songprintAtmosphere = songprintPhrases;
+    data.songprintAtmosphere = songprintAtmosphere;
     data.sourceTrack = normalizeSourceMetadata(sourceMetadata);
     data.lyricIdentity = await identityReady;
     if (isStale()) return;
@@ -3028,7 +3067,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
           running && sim && lastTimelineData === opened && !bulkExportArmed ? sim.heardTimeMs : null,
           `load-${myGen}:final`);
         adoptAudioSessionAnalysis(opened, full);
-        if (songprintPhrases && running && sim && lastTimelineData === opened && !bulkExportArmed)
+        if (songprintAtmosphere && running && sim && lastTimelineData === opened && !bulkExportArmed)
           opened.songprintWeatherAdmittedMs = Math.max(0, sim.heardTimeMs ?? audioEngine?.nowMs ?? 0);
         handoff = adoptWholeSongIdentity(opened);
         return opened;
@@ -4162,6 +4201,7 @@ function adoptWholeSongIdentity(data) {
       console.warn('[identity] terrain for the whole-song identity failed; using the stand-in', err);
       return null;
     });
+  if (data.songprintLandscapeEnabled !== false && identity.songprint?.skyline) trackReturningRange(data, token, terrain);
   const after = (ms) => new Promise((resolve) => setTimeout(() => resolve(LATE), ms));
   let committed = false;
   const commit = (t) => {
@@ -4806,6 +4846,8 @@ function replaySong({ songSeed } = {}) {
   const buffer = lastAudioBuffer;
   delete lastTimelineData.songprintAdmittedMs;
   delete lastTimelineData.songprintWeatherAdmittedMs;
+  delete lastTimelineData.rangeApproachHistory;
+  if (lastTimelineData.completeRange) lastTimelineData.terrain = lastTimelineData.completeRange;
   // Arm the master-bus recorder after the landscape is ready and before
   // the replacement source starts, preserving the first audio onset.
   startTimeline(lastTimelineData, {
@@ -5656,6 +5698,16 @@ async function renderSongMp4() {
         if (fullAnalysisPending) await waitForExport(fullAnalysisPending, signal);
         check(signal);
         if (identityProvisional(data)) throw Error('The whole-song analysis is not ready. Try again after analysis finishes.');
+        if (data.returningRangePending) {
+          // Playback can admit a slow stage throughout the song. The export
+          // can use its recorded catalog itinerary if the download stalls.
+          let timeout;
+          try {
+            await waitForExport(Promise.race([data.returningRangeReady, new Promise(resolve => {
+              timeout = setTimeout(resolve, IDENTITY_TERRAIN_GIVE_UP_MS);
+            })]), signal);
+          } finally { clearTimeout(timeout); }
+        }
         if (data.terrain?.whenAll) await waitForExport(data.terrain.whenAll, signal);
         check(signal);
         restore = { terrainTourState: captureTourTerrainState(data.terrain), worldId: data.worldId,

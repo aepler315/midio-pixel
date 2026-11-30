@@ -13,7 +13,7 @@ const fn = (name) => {
   return main.slice(at, main.indexOf('\n}\n', at) + 3);
 };
 const constants = main.split('\n').filter(line => /^const (IDENTITY_[A-Z_]+|LATE) = /.test(line)).join('\n');
-const source = [constants, ...['adoptWholeSongIdentity', 'provisionalStillPreparing', 'withoutRecording', 'rebuildOnWholeAnalysis', 'commitWholeSongIdentity', 'seekSong'].map(fn)].join('\n');
+const source = [constants, ...['trackReturningRange', 'adoptWholeSongIdentity', 'provisionalStillPreparing', 'withoutRecording', 'rebuildOnWholeAnalysis', 'commitWholeSongIdentity', 'seekSong'].map(fn)].join('\n');
 
 const profile = { version: 2, watch: { drive: 0.6 } };
 const flush = () => new Promise(resolve => setImmediate(resolve));
