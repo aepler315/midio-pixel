@@ -131,6 +131,51 @@ function quantize01(arr) {
   return out;
 }
 
+const pc = (v) => ((Math.round(v) % 12) + 12) % 12;
+
+function packHarmony(harmony) {
+  if (!harmony || !Array.isArray(harmony.chords) || !Array.isArray(harmony.regions)) return null;
+  const chords = harmony.chords.filter((c) => Number.isFinite(c?.tMs) && Number.isFinite(c?.endMs) && Number.isFinite(c?.root));
+  const key = (k) => ({ tonic: pc(k.tonic), mode: k.mode === 'minor' ? 'minor' : 'major', confidence: Number.isFinite(k.confidence) ? Math.max(0, Math.min(1, k.confidence)) : 0 });
+  return {
+    key: harmony.key && Number.isFinite(harmony.key.tonic) ? key(harmony.key) : null,
+    regions: harmony.regions.filter((r) => Number.isFinite(r?.tMs) && Number.isFinite(r?.endMs) && Number.isFinite(r?.tonic))
+      .map((r) => ({ tMs: r.tMs, endMs: r.endMs, ...key(r) })),
+    chords: {
+      count: chords.length,
+      tMs: packF32(chords.map((c) => c.tMs)),
+      endMs: packF32(chords.map((c) => c.endMs)),
+      root: bytesToB64(Uint8Array.from(chords.map((c) => pc(c.root)))),
+      minor: bytesToB64(Uint8Array.from(chords.map((c) => (c.quality === 'minor' ? 1 : 0)))),
+      confidence: bytesToB64(quantize01(chords.map((c) => c.confidence))),
+    },
+  };
+}
+
+/** Rebuild harmony from a bundle; undefined when the stored form is not valid
+ *  (the caller rejects the bundle), null when the bundle carries none. */
+function unpackHarmony(stored, duration) {
+  if (stored == null) return null;
+  try {
+    const validKey = (k) => Number.isInteger(k?.tonic) && k.tonic >= 0 && k.tonic <= 11 && ['major', 'minor'].includes(k.mode)
+      && Number.isFinite(k.confidence) && k.confidence >= 0 && k.confidence <= 1;
+    if (stored.key !== null && !validKey(stored.key)) return undefined;
+    if (!Array.isArray(stored.regions) || stored.regions.some((r) => !validKey(r) || !Number.isFinite(r.tMs) || !Number.isFinite(r.endMs) || r.tMs < 0 || r.endMs < r.tMs || r.tMs > duration)) return undefined;
+    const c = stored.chords, n = c?.count;
+    if (!Number.isInteger(n) || n < 0) return undefined;
+    const tMs = unpackF32(c.tMs), endMs = unpackF32(c.endMs), root = b64ToBytes(c.root), minor = b64ToBytes(c.minor), confidence = b64ToBytes(c.confidence);
+    if ([tMs, endMs, root, minor, confidence].some((a) => a.length !== n)) return undefined;
+    const chords = [];
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(tMs[i]) || !Number.isFinite(endMs[i]) || tMs[i] < 0 || endMs[i] < tMs[i] || tMs[i] > duration || root[i] > 11 || minor[i] > 1 || (i && tMs[i] < tMs[i - 1])) return undefined;
+      chords.push({ tMs: tMs[i], endMs: endMs[i], root: root[i], quality: minor[i] ? 'minor' : 'major', confidence: confidence[i] / 255 });
+    }
+    return { key: stored.key ? { ...stored.key } : null, regions: stored.regions.map((r) => ({ ...r })), chords };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Pack an `audioToTimeline` result plus its identity into a storable object.
  *
@@ -208,6 +253,9 @@ export function packBundle(data, { fingerprint, name = '', identity = null } = {
           confidence: Number.isFinite(k.confidence) ? k.confidence : 0,
         }))
       : null,
+    // Optional. The bar-by-bar chords and the key regions (Harmony.js),
+    // columnar like the notes.
+    harmony: packHarmony(data.harmony),
     structure: data.structure
       ? {
         boundariesMs: packF32(data.structure.boundariesMs || []),
@@ -328,6 +376,8 @@ export function unpackBundle(bundle) {
       if (!encoded(st.boundaryStrengths, starts.length * 4) || !encoded(st.fineBoundaryStrengths, fine.length * 4) || [...unpackF32(st.boundaryStrengths),...unpackF32(st.fineBoundaryStrengths)].some(v => !Number.isFinite(v) || v < 0 || v > 1)) return null;
       if (st.boundaryEvidence && (!Array.isArray(st.boundaryEvidence) || st.boundaryEvidence.length !== starts.length || st.boundaryEvidence.some((e,i) => !Number.isFinite(e.timeMs) || Math.abs(e.timeMs - starts[i]) > .1 || !Number.isFinite(e.strength)))) return null;
     }
+    const harmony = unpackHarmony(bundle.harmony, duration);
+    if (harmony === undefined) return null;
     const count = bundle.notes?.count;
     if (!Number.isInteger(count) || count < 0) return null;
     for (const field of ['tMs','durMs','pitch','vel','flags','channel','pan','lane']) {
@@ -404,6 +454,7 @@ export function unpackBundle(bundle) {
       energyCurves,
       analysis: bundle.analysis || null,
       tonalityTimeline: Array.isArray(bundle.tonalityTimeline) ? bundle.tonalityTimeline.map((k) => ({ ...k })) : null,
+      harmony,
       structure: bundle.structure
         ? (() => {
           const boundariesMs = Array.from(unpackF32(bundle.structure.boundariesMs || ''));

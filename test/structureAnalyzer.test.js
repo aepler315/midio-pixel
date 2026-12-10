@@ -326,3 +326,84 @@ test('a read that found no boundaries reports low confidence, not medium', () =>
       `single-section read should stay quiet, got ${res.confidence}`);
   }
 });
+
+// --- Chord loops shared across a boundary ------------------------------------
+// One chord per point, as on a bar grid. `level` scales the energy curves so
+// sections can differ in loudness while sharing every chord.
+function loopSong(sections, stepMs = 2000, rate = 20) {
+  const frames = [], levels = [];
+  for (const { chords, level = 1 } of sections) {
+    for (const pcs of chords) {
+      levels.push(level);
+      for (let f = 0; f < (stepMs / 1000) * rate; f++) {
+        const semis = new Float32Array(SEMI_COUNT);
+        for (const pc of pcs) for (const midi of [48 + pc, 60 + pc]) semis[midi - SEMITONE_LO] = 1;
+        frames.push(semis);
+      }
+    }
+  }
+  const pointsMs = grid(levels.length, stepMs), durationMs = levels.length * stepMs;
+  const levelAt = (tMs) => levels[Math.min(levels.length - 1, Math.floor(tMs / stepMs))];
+  const energyCurves = {
+    sampleAll: (tMs) => new Array(7).fill(levelAt(tMs)),
+    sample: (_band, tMs) => levelAt(tMs),
+  };
+  return { pointsMs, pitchFeatures: { rate, frames }, energyCurves, durationMs };
+}
+const CMAJ = [0, 4, 7], GMAJ = [7, 11, 2], AMIN = [9, 0, 4], FMAJ = [5, 9, 0];
+const times = (loop, n) => Array.from({ length: n }, () => loop).flat();
+
+test('a chorus on the verse\'s chords in another order is cut where the band changes, not where the loop turns', () => {
+  // Verse vi IV I V, chorus I V vi IV: the verse ends on the two chords the
+  // chorus begins with, so bar-by-bar harmony alone hears the change two bars
+  // early. The level changes on the true bar.
+  const verse = times([AMIN, FMAJ, CMAJ, GMAJ], 3), chorus = times([CMAJ, GMAJ, AMIN, FMAJ], 3);
+  const song = loopSong([{ chords: verse, level: 0.4 }, { chords: chorus, level: 1 }, { chords: verse, level: 0.4 }, { chords: chorus, level: 1 }]);
+  const res = analyzeStructure({ ...song, minGapPoints: 4, maxCuts: 6 });
+  assert.ok(res);
+  assert.deepEqual(res.boundariesMs, [0, 24000, 48000, 72000]);
+});
+
+test('sections on the same chords in a different order keep different labels', () => {
+  const verse = times([AMIN, FMAJ, CMAJ, GMAJ], 3), chorus = times([CMAJ, GMAJ, AMIN, FMAJ], 3);
+  const song = loopSong([{ chords: verse, level: 0.4 }, { chords: chorus, level: 1 }, { chords: verse, level: 0.4 }, { chords: chorus, level: 1 }]);
+  const res = analyzeStructure({ ...song, minGapPoints: 4, maxCuts: 6 });
+  assert.deepEqual(res.labels, [0, 1, 0, 1], 'verse, chorus, verse, chorus');
+});
+
+test('a chorus returning a whole tone higher keeps its label', () => {
+  const up = (chord, n) => chord.map((pc) => (pc + n) % 12);
+  const verse = times([AMIN, FMAJ, CMAJ, GMAJ], 3), chorus = times([CMAJ, GMAJ, AMIN, FMAJ], 3);
+  const song = loopSong([
+    { chords: verse, level: 0.4 }, { chords: chorus, level: 1 }, { chords: verse, level: 0.4 },
+    { chords: chorus.map((c) => up(c, 2)), level: 1 },
+  ]);
+  const res = analyzeStructure({ ...song, minGapPoints: 4, maxCuts: 6 });
+  assert.deepEqual(res.labels, [0, 1, 0, 1], 'the transposed chorus is still the chorus');
+});
+
+test('labelByRepetition with feature vectors holds one transposition per segment pair', () => {
+  // Segment B is A up a fifth, bar for bar; segment C uses A's chord shapes
+  // each moved by a different interval. Only B is the same material.
+  const unit = (pcs) => { const v = new Float64Array(12); for (const pc of pcs) v[pc] = 1; return v; };
+  const A = [CMAJ, AMIN, FMAJ, GMAJ], shift = (chord, n) => chord.map((pc) => (pc + n) % 12);
+  const B = A.map((c) => shift(c, 7));
+  const scattered = A.map((c, i) => shift(c, [1, 6, 3, 10][i]));
+  const feats = [...A, ...B, ...scattered].map(unit);
+  const S = selfSimilarity(feats);
+  assert.deepEqual(labelByRepetition(S, [0, 4, 8, 12], { feats }), [0, 0, 1]);
+});
+
+test('a slope beside a refused peak is not taken as a boundary of its own', () => {
+  // Two edges four points apart with a six-point spacing floor: one becomes
+  // the cut, and the curve's shoulder two points outside it does not.
+  const rate = 20, durationMs = 96000, stepMs = 2000;
+  const frames = Array.from({ length: (durationMs / 1000) * rate }, (_, f) => {
+    const tMs = (f / rate) * 1000, semis = new Float32Array(SEMI_COUNT);
+    semis[tMs >= 32000 && tMs < 40000 ? 16 : 10] = 1;
+    return semis;
+  });
+  const res = analyzeStructure({ pointsMs: grid(durationMs / stepMs, stepMs), pitchFeatures: { rate, frames }, energyCurves: null, durationMs, minGapMs: 11000, maxCuts: 8 });
+  assert.deepEqual(res.boundariesMs, [0, 32000]);
+  assert.deepEqual(res.fineBoundariesMs, [40000]);
+});

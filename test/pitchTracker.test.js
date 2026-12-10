@@ -153,3 +153,17 @@ test('ambiguous pitch becomes low key confidence on the song profile, not a fake
   assert.equal(profile.tonal.source, 'spectral-fallback');
   assert.ok(profile.confidence.key <= 0.2);
 });
+
+test('melodyPitchAt reads the note that starts at the onset, not the chord already sounding', () => {
+  // A loud C major chord holds throughout; a quieter A5 enters at 0.5s.
+  const n = SR, mono = new Float32Array(n);
+  const tone = (midi, amp, from = 0) => {
+    for (let i = Math.round(from * SR); i < n; i++) mono[i] += amp * Math.sin((2 * Math.PI * midiToHz(midi) * i) / SR);
+  };
+  for (const midi of [60, 64, 67]) tone(midi, 0.3);
+  tone(81, 0.15, 0.5);
+  const features = computePitchFeatures(mono, SR);
+  assert.equal(melodyPitchAt(features, 500), 81, 'the entering note is the melody');
+  // Before it enters there is no rise, and what is present is reported.
+  assert.ok([60, 64, 67].includes(melodyPitchAt(features, 200)), 'a chord tone while only the chord sounds');
+});

@@ -25,7 +25,14 @@ flowchart TD
 `src/main.js` owns upload, analysis adoption, boot and the requestAnimationFrame
 loop. `AudioEngine`, `EnergyCurves`, onset/key/section analysis and worker modules
 under `src/audio/` and `src/core/` produce musical evidence. Simulation and
-BiomeManager advance the heard clock and world state. Opening analysis can be
+BiomeManager advance the heard clock and world state. `Harmony.js` reads one
+triad per bar and the key from the semitone spectrogram: the key holds across
+a chord loop and changes only where a modulation persists, so the key timeline
+the palette and mood read moves at real key changes. Where a kick lands on
+every beat, the bar line is placed on the beat the chords change on. Section
+cuts are found on passage-level harmony with texture and level, and repeats
+are matched under one held transposition. `npm run bench:analysis` scores all
+of this against synthetic songs with known answers ([evaluation](analysis-evaluation.md)). Opening analysis can be
 replaced by whole-song results: history and committed-time handoff keep already
 heard construction/weather/camera from jumping. Export APIs sample a fixed clock;
 these are useful for screenshots and cannot measure delivered live FPS.

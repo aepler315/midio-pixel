@@ -210,33 +210,50 @@ export function chromaHistogram(features) {
 }
 
 /**
- * Melody pitch at a moment: argmax semitone (within [loMidi, hiMidi])
- * averaged over the ~120ms after the onset. Returns null when the range
- * holds essentially no energy (silence / percussion-only moment), so the
- * caller can keep its fallback.
+ * Melody pitch at an onset: the fundamental (within [loMidi, hiMidi]) that
+ * best explains what begins sounding in the ~120ms after it. Returns null
+ * when the range holds essentially no energy (silence / percussion-only
+ * moment), so the caller can keep its fallback.
  */
 // Harmonics 1..6 as semitone offsets from a candidate fundamental
 // (12*log2(k), rounded): 2nd harmonic an octave up, 3rd an octave+fifth, etc.
 const HARMONIC_SEMITONE_OFFSETS = [0, 12, 19, 24, 28, 31];
 
-export function melodyPitchAt(features, tMs, { loMidi = 52, hiMidi = SEMITONE_HI, spanMs = 120, returnEstimate = false } = {}) {
-  const f0 = Math.max(0, Math.floor((tMs / 1000) * features.rate));
+export function melodyPitchAt(features, tMs, { loMidi = 55, hiMidi = SEMITONE_HI, spanMs = 120, returnEstimate = false } = {}) {
+  const at = (tMs / 1000) * features.rate;
+  const f0 = Math.max(0, Math.floor(at));
   const f1 = Math.min(features.frames.length - 1, Math.ceil(((tMs + spanMs) / 1000) * features.rate));
   if (f0 >= features.frames.length) return null;
+  // Frames whose whole analysis window ended before the onset (a window is
+  // two hops long): what was already sounding.
+  const b1 = Math.floor(at) - 2, b0 = Math.max(0, b1 - 1);
 
   const lo = Math.max(0, loMidi - SEMITONE_LO);
   const hi = Math.min(SEMITONE_COUNT - 1, hiMidi - SEMITONE_LO);
 
-  // Per-semitone energy summed over the span.
-  const energy = new Float32Array(SEMITONE_COUNT);
-  let totalE = 0;
+  // Per-semitone energy over the span, and how much of it is new. A melody
+  // note begins at its onset; the pad and the bass under it were mostly
+  // sounding already. Reading the rise, rather than everything present,
+  // keeps a sustained chord from being reported as the tune.
+  const energy = new Float32Array(SEMITONE_COUNT), rise = new Float32Array(SEMITONE_COUNT);
+  let totalE = 0, totalRise = 0;
   for (let m = 0; m < SEMITONE_COUNT; m++) {
-    let e = 0;
+    let e = 0, before = 0;
     for (let f = f0; f <= f1; f++) e += features.frames[f][m];
+    e /= f1 - f0 + 1;
+    for (let f = b0; f <= b1; f++) before = Math.max(before, features.frames[f][m]);
     energy[m] = e;
+    rise[m] = Math.max(0, e - before);
     totalE += e;
+    totalRise += rise[m];
   }
   if (totalE < 1e-6) return null;
+  // No audible rise (a query inside a held note, or at the very start):
+  // score what is present instead.
+  const src = totalRise > totalE * 0.05 ? rise : energy;
+  let total = 0, top = 0;
+  for (let m = 0; m < SEMITONE_COUNT; m++) total += src[m];
+  for (let m = lo; m <= hi; m++) if (src[m] > top) top = src[m];
 
   // Argmax-by-raw-energy crowns whichever harmonic happens to be loudest --
   // a real instrument's 2nd harmonic routinely outshines its fundamental
@@ -247,26 +264,30 @@ export function melodyPitchAt(features, tMs, { loMidi = 52, hiMidi = SEMITONE_HI
   // while a harmonic mistaken for the fundamental finds nothing sounding
   // above it. Energy is compressed (sqrt) before summing so one unusually
   // loud harmonic can't outweigh the fundamental's own, weaker bin plus the
-  // rest of its series -- a raw-energy sum still lets a 2x-louder harmonic
-  // win outright.
+  // rest of its series. A candidate must hold energy of its own, so an
+  // empty bin below a real note cannot win on that note's partials; and of
+  // two similar candidates the higher is preferred, the tune being the top
+  // voice more often than an inner one.
   let bestIdx = -1, bestScore = -Infinity;
   for (let m = lo; m <= hi; m++) {
+    if (src[m] < top * 0.1) continue;
     let score = 0;
     for (let k = 0; k < HARMONIC_SEMITONE_OFFSETS.length; k++) {
       const idx = m + HARMONIC_SEMITONE_OFFSETS[k];
       if (idx >= SEMITONE_COUNT) break;
-      score += Math.sqrt(energy[idx]) / (k + 1);
+      score += Math.sqrt(src[idx]) / (k + 1);
     }
+    score *= 1 + 0.01 * (m - lo);
     if (score > bestScore) { bestScore = score; bestIdx = m; }
   }
   if (bestIdx < 0) return null;
 
-  // Confidence gate stays on the winner's own raw energy share, same floor
-  // as before: a harmonically-plausible but energy-negligible bin (silence,
-  // unpitched percussion smeared across many semitones) still isn't a pitch.
-  if (energy[bestIdx] < 1e-6 || energy[bestIdx] < totalE * 0.04) return null;
+  // Confidence gate stays on the winner's own energy share: a harmonically
+  // plausible but energy-negligible bin (silence, unpitched percussion
+  // smeared across many semitones) still isn't a pitch.
+  if (src[bestIdx] < 1e-6 || src[bestIdx] < total * 0.04) return null;
   const pitch = SEMITONE_LO + bestIdx;
-  return returnEstimate ? { pitch, confidence: clamp01(energy[bestIdx] / totalE) } : pitch;
+  return returnEstimate ? { pitch, confidence: clamp01(src[bestIdx] / total) } : pitch;
 }
 
 /**

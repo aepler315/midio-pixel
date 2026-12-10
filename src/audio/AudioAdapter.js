@@ -19,9 +19,9 @@ import {
   buildDriftAwareBarGrid,
 } from './OnsetDetector.js';
 import {
-  chromaHistogram, melodyPitchAt, estimateBassPitchAt,
-  tonalityFrom, tonalityTimeline, meanBrightness, brightnessAt, windowChroma,
+  chromaHistogram, melodyPitchAt, estimateBassPitchAt, meanBrightness, brightnessAt,
 } from './PitchTracker.js';
+import { chordsForWindows, analyzeKey, keyTimeline, downbeatPhaseFromHarmony } from './Harmony.js';
 import { throwIfAborted } from './loadLimits.js';
 import { createYielder } from '../utils/yieldToMain.js';
 import { EnergyCurves } from './EnergyCurves.js';
@@ -218,15 +218,38 @@ export async function audioToTimeline(audioBuffer, {
   // acoustic take not tracked to a click routinely drifts past what a rigid
   // grid can absorb. tempo.beatsPerBar carries a detected 3/4 (see
   // estimateTempo's meter search) instead of assuming 4/4 unconditionally.
+  //
+  // Which beat is the downbeat: drum accents propose one (estimateTempo), and
+  // the harmony proposes one (chords change on the bar line). A kick on every
+  // beat accents all four alike, so the harmony decides whenever it is the
+  // more certain of the two.
+  let firstBarMs = tempo.firstBarMs, downbeatConfidence = tempo.downbeatConfidence;
+  if (!tempo.freeTime && Number.isFinite(tempo.firstBeatMs)) {
+    const beatsMs = buildDriftAwareBarGrid(tempo.firstBeatMs, durationMs, 1, rate, tempo.curve, tempo.tau).map((b) => b.ms);
+    const harmonic = downbeatPhaseFromHarmony(pitchFeatures, beatsMs, tempo.beatsPerBar);
+    const harmonicConfidence = tempo.phaseConfidence * harmonic.confidence;
+    if (harmonic.phase === tempo.downbeatPhase) downbeatConfidence = Math.max(downbeatConfidence, harmonicConfidence);
+    else if (harmonic.confidence >= 0.3 && harmonicConfidence > downbeatConfidence && beatsMs.length > harmonic.phase) {
+      firstBarMs = beatsMs[harmonic.phase];
+      downbeatConfidence = harmonicConfidence;
+    }
+  }
+  // The estimate can land on the second downbeat (the opening beat sits on
+  // the buffer's edge, where there is no rise to detect). Step back whole
+  // bars while one still fits, so the grid covers the song from its start.
+  if (!tempo.freeTime && tempo.beatPeriodMs > 0) {
+    const barMs = tempo.beatPeriodMs * tempo.beatsPerBar, slackMs = tempo.beatPeriodMs * 0.12;
+    while (firstBarMs - barMs >= -slackMs) firstBarMs = Math.max(0, firstBarMs - barMs);
+  }
   const barGrid = tempo.freeTime
     ? []
-    : buildDriftAwareBarGrid(tempo.firstBarMs, durationMs, tempo.beatsPerBar, rate, tempo.curve, tempo.tau);
+    : buildDriftAwareBarGrid(firstBarMs, durationMs, tempo.beatsPerBar, rate, tempo.curve, tempo.tau);
 
-  // PAD chords: each bar's sustained harmonic content collapsed to its
-  // strongest pitch classes and emitted as long chord tones -- the same
-  // material a MIDI pad track would carry. Feeds VibeDirector's tonality
-  // window, the composer strip, and the fingerprint's role mix. Free-time
-  // audio chords on a fixed 2s pseudo-bar instead.
+  // PAD chords: each bar's harmony named as a triad (Harmony.js) and emitted
+  // as long chord tones -- the same material a MIDI pad track would carry.
+  // Feeds VibeDirector's tonality window, the composer strip, and the
+  // fingerprint's role mix. Free-time audio chords on a fixed 2s pseudo-bar
+  // instead.
   // Stem-vote casting: filenames name the lanes, live loudness assigns the
   // notes. Runs after the single-file heuristic above so any note no stem
   // is audibly playing keeps its spectral verdict as the fallback.
@@ -243,6 +266,8 @@ export async function audioToTimeline(audioBuffer, {
 
   const chordWindows = [];
   if (barGrid.length > 0) {
+    // A pickup before the first bar line is heard harmony too.
+    if (barGrid[0].ms > tempo.beatPeriodMs * 1.5) chordWindows.push([0, barGrid[0].ms]);
     for (let i = 0; i < barGrid.length; i++) {
       chordWindows.push([barGrid[i].ms, i + 1 < barGrid.length ? barGrid[i + 1].ms : durationMs]);
     }
@@ -250,16 +275,19 @@ export async function audioToTimeline(audioBuffer, {
     for (let t = 0; t < durationMs; t += 2000) chordWindows.push([t, Math.min(durationMs, t + 2000)]);
   }
   const midMix = mixBandEnvelopes(normBands, [2, 3]);
-  for (const [fromMs, toMs] of chordWindows) {
-    await maybeYield();
-    const chord = windowChroma(pitchFeatures, fromMs, toMs, 3);
-    if (chord.length < 2) continue; // a lone class is a melody note's residue, not harmony
-    const frame = Math.min(midMix.length - 1, Math.round((fromMs / 1000) * rate));
+  await maybeYield();
+  // One triad per bar (Harmony.js), root loudest: the bar's chord as a pad
+  // would play it, rather than whichever three pitch classes were loudest.
+  const chords = chordsForWindows(pitchFeatures, chordWindows);
+  for (const chord of chords) {
+    if (!chord) continue;
+    const frame = Math.min(midMix.length - 1, Math.round((chord.tMs / 1000) * rate));
     const vel = clamp01(0.25 + 0.5 * midMix[frame]);
-    for (const c of chord) {
+    const third = chord.quality === 'minor' ? 3 : 4;
+    for (const [interval, weight] of [[0, 1], [third, 0.8], [7, 0.7]]) {
       timeline.push(makeNoteEvent({
-        tMs: fromMs, durMs: Math.max(300, (toMs - fromMs) * 0.9), pitch: 60 + c.pc,
-        vel: vel * (0.6 + 0.4 * c.strength), role: Role.PAD, src: 'audio', channel: 2, pitchProvenance: 'synthetic', pitchConfidence: 0,
+        tMs: chord.tMs, durMs: Math.max(300, (chord.endMs - chord.tMs) * 0.9), pitch: 60 + ((chord.root + interval) % 12),
+        vel: vel * weight, role: Role.PAD, src: 'audio', channel: 2, pitchProvenance: 'synthetic', pitchConfidence: 0,
       }));
     }
   }
@@ -289,8 +317,15 @@ export async function audioToTimeline(audioBuffer, {
   // the custom-biome importer turns into this file's unique world.
   await maybeYield();
   const chroma = chromaHistogram(pitchFeatures);
-  const tonality = tonalityFrom(chroma);
-  const keyTimeline = tonalityTimeline(pitchFeatures, { durationMs });
+  // Key from the whole song's chords and pitch classes, with any modulation
+  // as its own region; the timeline's tonic moves only at a region boundary.
+  const tonality = analyzeKey(pitchFeatures, chordWindows, chords);
+  const keyRows = keyTimeline(pitchFeatures, tonality, { durationMs });
+  const harmony = {
+    key: { tonic: tonality.tonic, mode: tonality.mode, confidence: tonality.confidence },
+    regions: tonality.regions,
+    chords: chords.filter(Boolean),
+  };
   const analysis = {
     chroma,
     tonic: tonality.tonic,
@@ -339,14 +374,14 @@ export async function audioToTimeline(audioBuffer, {
   return {
     timeline, barGrid, durationMs,
     ...(landscapePrint === undefined ? {} : { songprint: landscapePrint }),
-    firstBarMs: tempo.firstBarMs,
+    firstBarMs,
     localTempo: (tempo.curve || []).map(c => ({ tMs: c.startFrame / rate * 1000, beatPeriodMs: c.tau / rate * 1000, confidence: c.confidence, firstBeatMs: c.phaseFrame / rate * 1000, phaseConfidence: c.phaseConfidence })),
-    phaseConfidence: tempo.phaseConfidence, downbeatConfidence: tempo.downbeatConfidence, meterConfidence: tempo.meterConfidence,
+    phaseConfidence: tempo.phaseConfidence, downbeatConfidence, meterConfidence: tempo.meterConfidence,
     bpm: tempo.bpm, beatPeriodMs: tempo.beatPeriodMs, confidence: tempo.confidence, freeTime: tempo.freeTime,
-    energyCurves, analysis, tonalityTimeline: keyTimeline, structure, stems: stemsSummary,
+    energyCurves, analysis, tonalityTimeline: keyRows, harmony, structure, stems: stemsSummary,
     songProfile: buildSongProfile({
       timeline, barGrid, durationMs,
-      phaseConfidence: tempo.phaseConfidence, downbeatConfidence: tempo.downbeatConfidence, meterConfidence: tempo.meterConfidence,
+      phaseConfidence: tempo.phaseConfidence, downbeatConfidence, meterConfidence: tempo.meterConfidence,
       bpm: tempo.bpm, beatPeriodMs: tempo.beatPeriodMs, confidence: tempo.confidence, freeTime: tempo.freeTime,
       energyCurves, analysis, structure,
     }),

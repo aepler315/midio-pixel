@@ -245,6 +245,50 @@ function finishSteps(iterator) {
 
 function buildFeatures(...args) { return finishSteps(featureSteps(...args)); }
 
+// How many points the boundary hunt hears as one harmonic passage.
+const PASSAGE_POINTS = 4;
+
+/**
+ * Features for the boundary hunt: the same vectors with each point's chroma
+ * replaced by the pitch content of the passage centred on it (two points
+ * either side). A chord loop is harmonically constant at that scale, so a
+ * verse and a chorus built on the same chords in a different order no longer
+ * put a harmonic "boundary" wherever the loop happens to turn over; texture
+ * and level then place the cut on the bar where the section changes. A
+ * section that brings new chords still changes the passage's pitch content,
+ * centred on its first bar. Repeat labelling keeps the per-point chroma: the
+ * order of the chords is exactly what tells two sections apart there.
+ */
+export function passageFeatures(feats, chromaLength = 12) {
+  const half = PASSAGE_POINTS >> 1;
+  return feats.map((v, i) => {
+    const out = Float64Array.from(v);
+    if (!v.some((x) => x !== 0)) return out;
+    const sum = new Float64Array(chromaLength);
+    // Half weight on the outermost points: four points' worth in all,
+    // centred on this point's own middle so a cut is not pulled off its bar.
+    for (let j = Math.max(0, i - half); j <= Math.min(feats.length - 1, i + half); j++) {
+      const w = Math.abs(j - i) === half ? 0.5 : 1;
+      for (let k = 0; k < chromaLength; k++) sum[k] += w * feats[j][k];
+    }
+    l2normalize(sum);
+    for (let k = 0; k < chromaLength; k++) out[k] = sum[k] * CHROMA_SCALE;
+    return out;
+  });
+}
+
+/** Cosine similarity with b's chroma block rotated by a fixed number of
+ * semitones; timbre and dynamics stay in place. */
+function shiftedCosine(a, b, chromaLength, shift) {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { na += a[i] * a[i]; nb += b[i] * b[i]; }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  if (denom <= 1e-9) return 0;
+  for (let i = 0; i < chromaLength; i++) dot += a[i] * b[(i + shift) % chromaLength];
+  for (let i = chromaLength; i < a.length; i++) dot += a[i] * b[i];
+  return clamp(dot / denom, -1, 1);
+}
+
 /** Cosine similarity with the chroma block circularly rotated before it is
  * compared. The other feature blocks (timbre and dynamics) stay fixed. */
 function transpositionInvariantCosine(a, b, chromaLength) {
@@ -345,9 +389,10 @@ export function footeNovelty(S, radius = KERNEL_RADIUS) {
  * non-matching material -- this does not need a separate coverage check.
  */
 function diagonalSim(S, [p0, p1], [q0, q1]) {
+  const at = typeof S === 'function' ? S : (i, j) => S[i][j];
   const lenP = p1 - p0, lenQ = q1 - q0;
   const steps = Math.max(1, Math.min(lenP, lenQ));
-  if (steps === 1) return S[p0][q0];
+  if (steps === 1) return at(p0, q0);
 
   // At most ~12% of the shorter phrase may slide off the proportional
   // diagonal (always at least one point for ordinary bar grids). The band is
@@ -372,7 +417,7 @@ function diagonalSim(S, [p0, p1], [q0, q1]) {
       const j = baseJ + offset;
       if (j < q0 || j >= q1) continue;
       if (k === 0) {
-        next[oi] = S[i][j];
+        next[oi] = at(i, j);
         nextJs[oi] = j;
         continue;
       }
@@ -386,7 +431,7 @@ function diagonalSim(S, [p0, p1], [q0, q1]) {
         if (prev[pi] > best) best = prev[pi];
       }
       if (Number.isFinite(best)) {
-        next[oi] = best + S[i][j];
+        next[oi] = best + at(i, j);
         nextJs[oi] = j;
       }
     }
@@ -405,9 +450,24 @@ function diagonalSim(S, [p0, p1], [q0, q1]) {
  * Labels are integers in first-appearance order, matching what
  * SongForm.analyzeSongForm returns so downstream casting is unchanged.
  */
-export function labelByRepetition(S, cuts) {
+export function labelByRepetition(S, cuts, { feats = null, chromaLength = 12 } = {}) {
   const segs = [];
   for (let i = 0; i < cuts.length - 1; i++) segs.push([cuts[i], cuts[i + 1]]);
+  // With the feature vectors to hand, two segments are compared under one
+  // transposition held for the whole pair, and the best of the twelve is
+  // taken: a chorus returning a tone higher still matches itself bar for
+  // bar. Letting every bar pick its own transposition (what a per-cell
+  // invariant matrix does) makes any major triad equal to any other, which
+  // erases the harmony from the comparison and merges a verse with a chorus.
+  const segmentSim = feats
+    ? (a, b) => {
+      let best = -Infinity;
+      for (let shift = 0; shift < chromaLength; shift++) {
+        best = Math.max(best, diagonalSim((i, j) => shiftedCosine(feats[i], feats[j], chromaLength, shift), a, b));
+      }
+      return best;
+    }
+    : (a, b) => diagonalSim(S, a, b);
 
   // Every pairwise segment similarity, computed once. The labelling pass below
   // needs each of these anyway; taking them up front is what makes the song's
@@ -416,7 +476,7 @@ export function labelByRepetition(S, cuts) {
   const pairs = [];
   for (let i = 0; i < segs.length; i++) {
     for (let j = i + 1; j < segs.length; j++) {
-      const s = diagonalSim(S, segs[i], segs[j]);
+      const s = segmentSim(segs[i], segs[j]);
       sim[i][j] = s;
       sim[j][i] = s;
       pairs.push(s);
@@ -524,11 +584,14 @@ export function analyzeStructure({
   const informative = feats.filter((v) => v.some((x) => x > 0)).length;
   if (informative < feats.length * 0.5) return null;
 
-  // Keep absolute harmony for boundaries: a real modulation can be a section
-  // turn. Repeats use a second, transposition-invariant SSM so the same
-  // chorus shifted up a key keeps its label instead of becoming a new biome.
-  const boundaryS = preparedMatrices?.boundary || selfSimilarity(feats);
-  const repeatS = preparedMatrices?.repeat || selfSimilarity(feats, { chromaLength: 12, transpositionInvariant: true });
+  // Boundaries are hunted on passage-level harmony (see passageFeatures),
+  // in absolute pitch: a real modulation can be a section turn. The
+  // per-point matrix serves the finer pass. Repeats
+  // are judged from the feature vectors under a held transposition
+  // (labelByRepetition), so the same chorus shifted up a key keeps its label
+  // instead of becoming a new biome.
+  const boundaryS = preparedMatrices?.boundary || selfSimilarity(passageFeatures(feats));
+  const pointS = preparedMatrices?.point || selfSimilarity(feats);
   const novelty = footeNovelty(boundaryS);
 
   const peak = Math.max(...novelty);
@@ -543,11 +606,16 @@ export function analyzeStructure({
   // same discipline the energy-novelty path used, so section pacing is
   // unchanged and only the *choice* of boundary improves.
   const peaks = [];
-  const order = Array.from(novelty, (v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
+  // Strongest first; of two equally strong edges the earlier one, so a short
+  // passage too brief for two sections is entered at its start.
+  const order = Array.from(novelty, (v, i) => [v, i]).sort((a, b) => (Math.abs(b[0] - a[0]) > peak * 1e-9 ? b[0] - a[0] : a[1] - b[1]));
   const lastIdx = pointsMs.length - 1;
   for (const [v, i] of order) {
     if (peaks.length >= maxCuts) break;
     if (v <= peak * 0.15) break; // noise floor: don't manufacture boundaries
+    // A cut is a peak of the curve. The slope beside a peak that was itself
+    // refused for crowding is the same boundary, a point or two off.
+    if (novelty[i - 1] > v || novelty[i + 1] > v) continue;
     // Spaced against the song's own edges as well as against each other --
     // index 0 and the final index are always cuts, so a peak crowding either
     // one produces a runt section just as surely as two adjacent peaks do.
@@ -558,7 +626,7 @@ export function analyzeStructure({
   peaks.sort((a, b) => a - b);
 
   const cutIndices = [0, ...peaks, pointsMs.length - 1];
-  const labels = labelByRepetition(repeatS, cutIndices);
+  const labels = labelByRepetition(pointS, cutIndices, { feats });
 
   const boundariesMs = [];
   for (let i = 0; i < cutIndices.length - 1; i++) boundariesMs.push(i === 0 ? 0 : pointsMs[cutIndices[i]]);
@@ -593,7 +661,7 @@ export function analyzeStructure({
       startIndex: cutIndices[Math.max(0,index-1)], endIndex: cutIndices[index+1],
     }),
   }));
-  const fineBoundaryEvidence = findFineBoundaries(boundaryS, pointsMs, cutIndices, minGapIdx, lastIdx);
+  const fineBoundaryEvidence = findFineBoundaries(pointS, pointsMs, cutIndices, minGapIdx, lastIdx);
   const fineBoundariesMs = fineBoundaryEvidence.map((b) => b.timeMs);
 
   return {
@@ -716,8 +784,8 @@ export async function analyzeStructureAsync(input, { signal = null, maybeYield =
   const bounded=boundedStructureInput(input);
   if (!bounded.pointsMs?.length || !bounded.pitchFeatures?.frames?.length || bounded.pointsMs.length < MIN_POINTS) return null;
   const feats=await finishAsync(featureSteps(bounded.pointsMs,bounded.pitchFeatures,bounded.energyCurves,bounded.durationMs),signal,maybeYield);
-  const boundary=await finishAsync(similaritySteps(feats),signal,maybeYield);
-  const repeat=await finishAsync(similaritySteps(feats,{chromaLength:12,transpositionInvariant:true}),signal,maybeYield);
+  const boundary=await finishAsync(similaritySteps(passageFeatures(feats)),signal,maybeYield);
+  const point=await finishAsync(similaritySteps(feats),signal,maybeYield);
   throwIfAborted(signal);
-  return analyzeStructure({...bounded,preparedFeatures:feats,preparedMatrices:{boundary,repeat}});
+  return analyzeStructure({...bounded,preparedFeatures:feats,preparedMatrices:{boundary,point}});
 }
