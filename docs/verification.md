@@ -89,9 +89,12 @@ The original eight-image Chromium 156 reference came from
 Replaying its original source reproduced every reference PNG byte-for-byte.
 Subsequent changes on main enabled direct terrain rendering by default and
 revised the camera and mountain rise. Clean main `e8f49b7` supplied the
-first Chromium 158 reference. The current reference in
-`test/fixtures/verification/baseline/` comes from clean main `fa9f2cb`,
-after #162 and #164 widened and steadied the rail camera. CI renders these
+first Chromium 158 reference. The reference from clean main `fa9f2cb` followed
+#162 and #164, which widened and steadied the rail camera. The current reference in
+`test/fixtures/verification/baseline/` comes from #174 (`2a82c78`, CI run
+48670765054), whose analysis-v5 change re-reads the fixture's key, mood and
+section timing; its six later views changed colour, cloud and rise timing, and
+the owner approved replacing them. CI renders these
 checkpoints with the reference browser, Chromium 158.0.8127.36. Its technical review covers both detail levels, opening titles,
 skyline, lake reflections, half-rise and the weather checkpoint. The report
 records the full source commit, browser, renderer, reviewer and reason.
