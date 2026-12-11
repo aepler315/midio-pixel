@@ -438,3 +438,59 @@ test('song profile event rate follows onset timestamps, not ridge landmarks', ()
   assert.ok(Number.isFinite(profile.watch.form));
   assert.equal(profile.events.landmarks, profile.watch.landmarks);
 });
+
+// A kick on beats 1, 2-and, 3-and repeats every beat and a half; that lag can
+// outscore the beat itself, and the old octave-only candidates (x2, /2) could
+// never get from 100 back to 150 BPM.
+test('estimateTempo reads a dotted kick pattern at its beat, not at two thirds of it', () => {
+  const rate = 44100 / 512, bpm = 150, seconds = 90;
+  const beat = (rate * 60) / bpm;
+  const O = new Float32Array(Math.round(rate * seconds));
+  const kickFrames = [];
+  const hit = (frames, strength, kick = false) => {
+    const f = Math.round(frames);
+    if (f >= O.length) return;
+    O[f] = Math.max(O[f], strength);
+    if (kick) kickFrames.push(f);
+  };
+  for (let bar = 0; bar * 4 * beat < O.length; bar++) {
+    const at = bar * 4 * beat;
+    for (const pos of [0, 1.5, 2.5]) hit(at + pos * beat, 1, true);
+    for (const pos of [1, 3]) hit(at + pos * beat, 0.7);
+    for (const pos of [0.5, 1.5, 2.5, 3.5]) hit(at + pos * beat, 0.25);
+  }
+  const tempo = estimateTempo(O, rate, kickFrames);
+  assert.ok(Math.abs(tempo.bpm - bpm) < 2, `expected ~${bpm} BPM, got ${tempo.bpm.toFixed(1)}`);
+});
+
+test('estimateTempo never leaves its searched range for a hi-hat subdivision', () => {
+  // Four on the floor at 128 with off-beat hats strong enough to pass for
+  // kicks: half the beat would be 256 BPM.
+  const rate = 44100 / 512, bpm = 128, beat = (rate * 60) / bpm;
+  const O = new Float32Array(Math.round(rate * 90));
+  const kickFrames = [];
+  for (let k = 0; k * beat / 2 < O.length - 1; k++) {
+    const f = Math.round((k * beat) / 2);
+    O[f] = k % 2 === 0 ? 1 : 0.6;
+    kickFrames.push(f);
+  }
+  const tempo = estimateTempo(O, rate, kickFrames);
+  assert.ok(tempo.bpm <= 200 && tempo.bpm >= 60, `${tempo.bpm.toFixed(1)} BPM is outside 60-200`);
+  assert.ok(Math.abs(tempo.bpm - bpm) < 2, `expected ~${bpm} BPM, got ${tempo.bpm.toFixed(1)}`);
+});
+
+test('estimateTempo reports the first beat and the accents\' downbeat choice', () => {
+  const rate = 44100 / 512, beat = (rate * 60) / 120;
+  const O = new Float32Array(Math.round(rate * 60));
+  const kickFrames = [];
+  // The bar line falls on the third beat heard.
+  for (let k = 0; k * beat < O.length - 1; k++) {
+    const f = Math.round(k * beat);
+    O[f] = k % 4 === 2 ? 1 : 0.3;
+    kickFrames.push(f);
+  }
+  const tempo = estimateTempo(O, rate, kickFrames);
+  assert.ok(tempo.firstBeatMs < 30, `first beat at ${tempo.firstBeatMs}ms`);
+  assert.equal(tempo.downbeatPhase, 2);
+  assert.ok(Math.abs(tempo.firstBarMs - (tempo.firstBeatMs + 2 * tempo.beatPeriodMs)) < 1);
+});

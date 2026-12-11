@@ -74,65 +74,65 @@
     {
       "id": "classic-0",
       "png": "classic-0.png",
-      "sha256": "faadb18dddcf99e5c17a69c9437910a978019053905294bb3a30ac86bad60f3d",
+      "sha256": "6148620a6f9d6ab722bc43b32b3f38a84f5823400c12f7498651abdf26aebfd2",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-45000",
       "png": "classic-45000.png",
-      "sha256": "d46a426f1b376655e3d230e13aae48ab36a7d1a030ce63795e74330be4b89975",
+      "sha256": "7856de3770d2075a0e93b7d88f7a1284877a77bb2117ca1e62fb6889e73b62eb",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-85000",
       "png": "classic-85000.png",
-      "sha256": "e538ae21fe13974ea49d115b3c7e93927cfde71e7bf3a79c5fea5bb0bde757d3",
+      "sha256": "3d8a8994e787e3c6f3482144f9575690f7b733315c1646930e3755503344c7d7",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-0",
       "png": "detailed-0.png",
-      "sha256": "5c67f143ff27929a20e2f64d7451e45b27c6fbbee64814e69ae71f1f0aa2c4e7",
+      "sha256": "803771a82cec019ebfe07fb2f028f80af495a2e0da6d65173002fd3230fa3e0b",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-45000",
       "png": "detailed-45000.png",
-      "sha256": "39dfa593169fadb388427657d5974fa18b6c4811a91378cd8ec484483f112863",
+      "sha256": "bf0007772569f77e1f1cabde11add5c55b67e464a794df80311b7929e5c05230",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-85000",
       "png": "detailed-85000.png",
-      "sha256": "84ff4cb9a29030ee401a43fe21cf47b77a3d6407a729e43b6e3f2e7945bd32f7",
+      "sha256": "92921a3897b2401c3e1e60a6d318c845c4e54be92fc8476bbfa2bfca4664d3b9",
       "width": 640,
       "height": 360
     },
     {
       "id": "half-rise-45000",
       "png": "half-rise-45000.png",
-      "sha256": "38554609b43fd91416306ebcb82b9e8b19a2fa626bdef5ceefaad2ccbb46d900",
+      "sha256": "adb65638b1e24e1824f24fb28becc41ae166618353701b28a5dc6a0d6cfadd07",
       "width": 640,
       "height": 360
     },
     {
       "id": "weather-q3-54000",
       "png": "weather-q3-54000.png",
-      "sha256": "e848742c179c8c36e4c8c2b2de965181a2bee2b5b40eadd220dc314db6d965a1",
+      "sha256": "304508c1b6e3e808633732c73b0de5753e3faf14eb94625ce07d814f4a43af0e",
       "width": 640,
       "height": 360
     }
   ],
   "source": {
-    "commit": "fa9f2cb1c2d89475545c436bf365cd925586effc",
+    "commit": "2a82c783211f907153ad4e984f37ba8a705a1119",
     "branch": "",
     "dirty": "",
-    "digest": "afee0d25edd51689cbb639dc0bcdb44c18460ed0031a875ddf053316a8ecd450"
+    "digest": "f2436f6cfac8540b4ee2f0d79347be36107b6b2b5fb834a2ed1f37d9282411f6"
   },
   "scope": "Fixed-clock software WebGL export; technical references, no artistic, live-motion, GPU-time or JOYING certification.",
   "browserVersion": "158.0.8127.36",
@@ -140,9 +140,9 @@
   "audioSha256": "c0160a5c95669def70cfe43feeca1c06b81117cf01f2b4e43d59f1ef59e02297",
   "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
   "approval": {
-    "reviewer": "independent-Codex-image-review",
-    "reason": "Independently inspected all eight frames from clean main fa9f2cb1c2d89475545c436bf365cd925586effc alongside the previous inspected images from e8f49b73f4c92c72a10472c23cef270a79eb403b and their absolute differences. Both runs used Chromium 158.0.8127.36, SwiftShader, identical controls and the same audio fixture. The two openings passed the prior tolerances. Six later views reflect the wider lens and camera movement merged in #162 and #164. Both terrain grids retain their mountain silhouettes, lake reflections, half-rise state and weather. This reference contains only clean upstream frames. Owner artistic verdict remains unreviewed.",
-    "at": "2026-11-30T12:24:14.692Z",
+    "reviewer": "Ashton Epler (owner approval); technical inspection by Claude",
+    "reason": "Owner approved the frames from PR #174 CI run 48670765054 (Chromium 158, SwiftShader, identical controls and audio fixture) after the analysis-v5 change. The images and baseline report were inspected side by side: classic-0 and detailed-0 pass the earlier tolerances unchanged. The six later views keep both terrain grids, mountain silhouettes, lake reflections, moon, half-rise state and weather. They differ in mood colour (warmer at 85 s, paler at 45 s), lighter cloud cover and a lower range at 45 s. All three follow from the new key timeline, mood score and section timing; no renderer code changed. The owner approved replacing the baseline on the PR; owner artistic verdict remains unreviewed.",
+    "at": "2026-12-10T23:54:42.953Z",
     "kind": "inspected-images",
     "artisticVerdict": "unreviewed"
   }

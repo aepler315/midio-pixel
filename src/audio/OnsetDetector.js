@@ -415,10 +415,35 @@ export function estimateTempo(O, rate, kickFrames) {
     if (score > bestScore) { bestScore = score; bestTau = tau; }
   }
 
-  // Harmonic candidates still require autocorrelation support. Measured
-  // kick intervals select among them without an integer modulo histogram
-  // whose phase error grows with recording duration.
-  const candidates = [bestTau, Math.round(bestTau / 2), bestTau * 2].filter((t) => t >= 1 && t < n);
+  // A dotted or triplet figure (a kick every beat and a half) repeats at 3/2
+  // or 2/3 of the beat and can outscore it at its own lag. The true beat is
+  // the one a bar is built from: three or four of it are periodic too. Move
+  // to the 3:2 neighbour only when it is a pulse in its own right and is
+  // clearly better supported that way.
+  const peakAt = (tau) => {
+    const lag = Math.round(tau);
+    return Math.max(correlationAt(Obar, r0, lag - 1), correlationAt(Obar, r0, lag), correlationAt(Obar, r0, lag + 1));
+  };
+  const metricalSupport = (tau) => 0.35 * peakAt(tau) + 0.65 * Math.max(peakAt(3 * tau), peakAt(4 * tau));
+  const inRange = (tau) => tau >= tauMin && tau <= tauMax && tau < n;
+  // The winning lag to a fraction of a frame: four of its 3:2 neighbour's
+  // periods must still land on the bar.
+  const measuredTau = refineCorrelationPeak(Obar, r0, bestTau);
+  const measuredPulse = peakAt(measuredTau);
+  let support = metricalSupport(measuredTau);
+  for (const exact of [measuredTau * 2 / 3, measuredTau * 3 / 2]) {
+    if (peakAt(exact) < 0.5 * measuredPulse) continue;
+    const alt = metricalSupport(exact);
+    let tau = Math.round(exact);
+    for (const lag of [tau - 1, tau + 1]) if (correlationAt(Obar, r0, lag) > correlationAt(Obar, r0, tau)) tau = lag;
+    if (inRange(tau) && alt > support * 1.15) { support = alt; bestTau = tau; }
+  }
+
+  // Octave candidates still require autocorrelation support, and stay inside
+  // the searched tempo range: half of a 128 BPM beat is a hi-hat, not a
+  // 256 BPM pulse. Measured kick intervals select among them without an
+  // integer modulo histogram whose phase error grows with recording duration.
+  const candidates = [bestTau, Math.round(bestTau / 2), bestTau * 2].filter((t) => t === bestTau || inRange(t));
   const candidateRHat = new Map(candidates.map((tau) => [tau, correlationAt(Obar, r0, tau)]));
   const bestTauRHat = candidateRHat.get(bestTau);
   let tauFinal = bestTau, bestExplain = -1;
@@ -489,6 +514,10 @@ export function estimateTempo(O, rate, kickFrames) {
     beatsPerBar,
     barPeriodMs: beatPeriodMs * beatsPerBar,
     firstBarMs: (downbeatFrame / rate) * 1000,
+    // The first beat and which beat of the bar the accents chose, so a caller
+    // with harmonic evidence can move the bar line without moving the beat.
+    firstBeatMs: (phiStar / rate) * 1000,
+    downbeatPhase: selected.mStar,
     tau: phaseTau,
     curve,
   };
