@@ -111,8 +111,13 @@ function glacialViewWeight(presentation, biomes) {
  *  authored to the song's structure. Frame-wide beat sway and calm drift on
  *  top of that read as an accidental, wobbling camera, so they fade out as
  *  the view arrives. */
-function rangeViewWeight(presentation) {
-  if (!presentation?.enabled || !presentation.active) return 0;
+function rangeViewWeight(presentation, biomes) {
+  if (!presentation?.enabled) return 0;
+  // This transform runs before the scene draws, so active describes the
+  // *previous* frame. Landscape waits for the 3D view and always arrives
+  // at full weight (RangePresentation._updateArrival), even after a seek.
+  if (biomes?.world?.kind === 'alpine') return 1;
+  if (!presentation.active) return 0;
   const a = Number(presentation.arrival);
   return Number.isFinite(a) ? clamp01(a) : 1;
 }
@@ -122,13 +127,13 @@ function rangeViewWeight(presentation) {
  *  added back as a Range view arrives: Range views fly their own lens, and
  *  the pull-back would cancel part of its push-in. 0 or missing
  *  universeDip leaves `camera.zoom` as it is. */
-export function stageZoomFor(camera, presentation) {
-  return camera.zoom + (camera.universeDip || 0) * rangeViewWeight(presentation);
+export function stageZoomFor(camera, presentation, biomes) {
+  return camera.zoom + (camera.universeDip || 0) * rangeViewWeight(presentation, biomes);
 }
 
 export function presentationCamera(camera, presentation, biomes) {
   const ice = glacialViewWeight(presentation, biomes);
-  const range = rangeViewWeight(presentation);
+  const range = rangeViewWeight(presentation, biomes);
   const weight = Math.max(ice, range);
   if (!weight) return camera;
   const gain = 1 - 0.92 * weight;
@@ -232,7 +237,7 @@ export class Renderer {
     // edge for every non-tiled full-bleed layer (sky gradient, vignette),
     // which is a worse artifact than an off-center reveal.
     // stageZoomFor restores the universe pull-back on Range views (see there).
-    const zoom = (sim.camera && stageZoomFor(sim.camera, this.rangePresentation)) || 1;
+    const zoom = (sim.camera && stageZoomFor(sim.camera, this.rangePresentation, sim.biomes)) || 1;
     const baseStageW = zoom < 1 ? nominalW / zoom : nominalW;
     const baseStageH = zoom < 1 ? nominalH / zoom : nominalH;
     // Shake overscan: camera.shakeX/Y (impact shake, calm drift, beat sway)
@@ -455,7 +460,7 @@ export class Renderer {
       try {
         if (this.pixelPolicy?.active) {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          this.pixelCaptionLayout = drawPixelCaption(ctx, sim.rangeCaptions || sim.rangeCaption, sim.timeMs, { grid: this.pixelPolicy.grid });
+          this.pixelCaptionLayout = drawPixelCaption(ctx, sim.rangeCaptions || sim.rangeCaption, sim.timeMs, { grid: this.pixelPolicy.grid, compact: true });
         } else drawRangeCaption(ctx, captionStage, sim.rangeCaptions || sim.rangeCaption, sim.timeMs);
       }
       catch (err) { console.warn('[range caption]', err); }

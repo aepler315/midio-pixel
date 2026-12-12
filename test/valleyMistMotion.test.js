@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mistParams, mistLocalOccupancy, mistBankPulse, mistAmount, seaSubmersion, MIST_GLSL, MIST_FLOW_SPEED_MPS, MIST_BANK_HEIGHT_MAX_M } from '../src/world/alpine/RangeAtmosphere.js';
+import { mistParams, mistLocalOccupancy, mistBankPulse, mistAmount, mistDrift, seaSubmersion, MIST_GLSL, MIST_FLOW_SPEED_MPS, MIST_BANK_HEIGHT_MAX_M } from '../src/world/alpine/RangeAtmosphere.js';
 
 // A low source at x=0 climbs a valley to x=4000; z=1000 is a ridge.
 function flowFixture() {
@@ -44,6 +44,45 @@ test('bank phase travels upstream and pause/seek reconstruct the same shape', ()
   const full = state(1, { tSec: 42 });
   assert.equal(mistLocalOccupancy([2000, 172, 0], full), mistLocalOccupancy([2000, 172, 0], full));
   assert.notEqual(mistLocalOccupancy([2000, 172, 0], full), mistLocalOccupancy([2000, 172, 0], { ...full, tSec: 180 }));
+});
+
+test('wind bends the seeded banks downwind with bounded displacement at any heard time', () => {
+  const calm = state(1, { seed: 88 }), gust = state(1, { seed: 88, storm: { amount: 1 }, windGust01: 1 });
+  for (const t of [0, 6000, 42]) {
+    const before = mistDrift(t, calm), after = mistDrift(t, gust);
+    assert.deepEqual(after, mistDrift(t, gust));
+    assert.notDeepEqual(before, mistDrift(t, state(1, { seed: 89 })));
+    for (let i = 0; i < after.length; i++) {
+      const dx = before[i][0] - after[i][0], dz = before[i][1] - after[i][1];
+      assert.ok(dx > 0 && dz > 0 && Math.abs(dz / dx - .3) < 1e-8);
+      assert.ok(Math.hypot(dx, dz) < 90);
+    }
+  }
+});
+
+test('the formed inversion conceals the floor without veiling the view above it', () => {
+  const full = state(1), early = state(.25);
+  const floor = [0, 12, 0], eye = [1000, 380, 0];
+  const sky = mistAmount([0, 1000, 0], [4000, 1000, 0], full);
+  assert.equal(sky, mistAmount([0, 1000, 0], [4000, 1000, 0], early));
+  assert.ok(mistAmount(eye, floor, full) > mistAmount(eye, floor, early) + .2);
+  assert.ok(mistLocalOccupancy([0, 110, 0], full) > .05);
+  assert.equal(mistLocalOccupancy([0, 110, 0], early), 0);
+});
+
+test('an inversion leaves near conifers legible while obscuring distant valley trees', () => {
+  const flow = { width: 2, height: 2, texture: new Uint8Array([0,255,0,255, 0,255,0,255, 0,255,0,255, 0,255,0,255]),
+    originM: [0, 0], extentM: [5000, 5000], heightRange: [0, 10], distanceM: 135000 };
+  const full = mistParams({ sea01: 1, flow });
+  const opacity = x => mistAmount([0, 18, 0], [x, 18, 0], full);
+  assert.ok(opacity(240) < .15);
+  assert.ok(opacity(1450) > .7);
+  // On large watersheds one packed distance step can cover half a km.
+  // It must resolve a fraction of the pulse instead of reversing its phase.
+  for (let t = 0; t < 220; t++) {
+    const pulse = x => mistBankPulse(x, t, flow.distanceM);
+    assert.ok(Math.abs(pulse(12000) - pulse(12000 + flow.distanceM / 255)) < .5);
+  }
 });
 
 test('missing-field banks and ordinary haze follow the song rise exactly once', () => {

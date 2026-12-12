@@ -45,6 +45,33 @@ export const SEA_OPENING_MS = 8000;
 
 const EMPTY = Object.freeze({ at: () => 0, durationMs: 0 });
 
+// Compact songs often repeat a short rest at the end of each phrase,
+// without holding any one rest for a full breakdown. Require two separate
+// dips in three-second averages, bracketed by stronger music on both sides.
+// Gather once across that pair. A single bar or a steady beat stays clear.
+function phraseBanks(avg, window, durationMs) {
+  const shoulder = 12000, minGap = 8000, maxGap = 32000;
+  let first = -Infinity, firstDepth = 0, best = 0, peak = 0;
+  for (let i = Math.max(window * 2, SEA_OPENING_MS / SEA_STEP_MS); i < avg.length - window; i++) {
+    const t = i * SEA_STEP_MS;
+    const depth = Math.min(avg[i - window], avg[i + window]) - avg[i];
+    if (depth < .075) continue;
+    if (t - first > maxGap || (t - first < minGap && depth > firstDepth)) {
+      first = t; firstDepth = depth;
+    }
+    if (t - first < minGap) continue;
+    const centre = (first + t) / 2;
+    if (centre < SEA_OPENING_MS + shoulder || centre + shoulder > durationMs) continue;
+    if (Math.min(depth, firstDepth) > best) {
+      best = Math.min(depth, firstDepth); peak = centre;
+    }
+  }
+  if (!best) return Object.freeze({ at: () => 0, durationMs });
+  const strength = .62 + .26 * smoothstep(.075, .145, best);
+  return Object.freeze({ durationMs,
+    at: t => strength * (1 - smoothstep(0, shoulder, Math.abs(t - peak))) });
+}
+
 /**
  * The cloud-sea curve for a song: { at(timeMs) -> 0..1 }. `energyCurves`
  * needs globalEnergyNorm (or globalEnergy); without one the valley never fills.
@@ -73,7 +100,7 @@ export function compileCloudSea({ energyCurves = null, durationMs = 0 } = {}) {
   let floor = pct(0.1);
   if (p90 - floor < SEA_MIN_SPAN) floor = pct(SEA_BRIEF_PCT);
   const span = p90 - floor;
-  if (!(span >= SEA_MIN_SPAN)) return Object.freeze({ at: () => 0, durationMs });
+  if (!(span >= SEA_MIN_SPAN)) return phraseBanks(avg, window, durationMs);
   const lo = floor + SEA_QUIET_FRAC * span, hi = floor + SEA_EDGE_FRAC * span;
   const env = new Float32Array(n);
   const release = Math.round(SEA_RELEASE_MS / SEA_STEP_MS);
@@ -102,6 +129,7 @@ export function compileCloudSea({ energyCurves = null, durationMs = 0 } = {}) {
     if (was > 0 && level <= 0) clearedAt = i;
     env[i] = level;
   }
+  if (!env.some(v => v > 0)) return phraseBanks(avg, window, durationMs);
   return Object.freeze({
     durationMs,
     at(timeMs) {
@@ -129,8 +157,11 @@ export function cloudSeaFor(mgr) {
 }
 
 /** How full the cloud sea is at this heard time (a diagnostic override wins). */
-export function cloudSeaAt(mgr, timeMs) {
+export function cloudSeaAt(mgr, timeMs, storm = null, scoreFill = null) {
   if (Number.isFinite(mgr?.cloudSeaOverride)) return Math.min(1, Math.max(0, mgr.cloudSeaOverride));
   if (mgr?.terrainPreview) return 0;
-  return cloudSeaFor(mgr).at(timeMs);
+  // Wet floors continue to feed wisps after the rain lets up. The slow
+  // wetness curve drains over 45 s. Lightning never drives this layer.
+  const lingering = .6 * smoothstep(0, 1, storm?.wet01 ?? 0) * (1 - smoothstep(0, 1, storm?.amount ?? 0));
+  return Math.max(lingering, scoreFill ?? cloudSeaFor(mgr).at(timeMs));
 }

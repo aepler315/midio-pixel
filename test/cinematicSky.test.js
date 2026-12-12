@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BiomeManager } from '../src/world/BiomeManager.js';
-import { RangeSkyRenderer, cinematicCloudWeights } from '../src/world/alpine/RangeSkyRenderer.js';
+import { RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT, cinematicCloudWeights } from '../src/world/alpine/RangeSkyRenderer.js';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
 import { cloudBanks } from '../src/world/alpine/RangeCloudField.js';
 
@@ -85,7 +85,7 @@ test('cinematic cloud variants reuse their density and release on eviction, swit
   const f = cacheFixture();
   f.sky._seed(315); f.sky._setCinematic(true);
   try {
-    const density = f.sky.buffers.ensure('cloud-7', 192, 128);
+    const density = f.sky.buffers.ensure('cloud-7', CLOUD_WIDTH, CLOUD_HEIGHT);
     f.sky.painted.add(density);
     f.sky._cloud(7);
     const variants = f.sky._cinematicCloud(7, density);
@@ -94,45 +94,51 @@ test('cinematic cloud variants reuse their density and release on eviction, swit
     assert.equal(f.sky._cinematicCloud(7, density), variants);
     assert.equal(f.paints(), 3, 'motion, light direction and repeated draws cannot rebake the cached volume');
     for (let i = 10; i < 60; i++) {
-      const image = f.sky.buffers.ensure(`cloud-${i}`, 192, 128);
+      const image = f.sky.buffers.ensure(`cloud-${i}`, CLOUD_WIDTH, CLOUD_HEIGHT);
       f.sky.painted.add(image); f.sky._cloud(i); f.sky._cinematicCloud(i, image);
     }
     assert.equal(f.sky.cloudCache.size, 48);
     assert.equal(f.sky.buffers.buffers.has('cinematic-cloud-7'), false, 'all variants retire with their world cloud');
-    assert.ok(f.residency.usedBytes <= 48 * 4 * 192 * 128 * 4);
+    assert.ok(f.residency.usedBytes <= 48 * 4 * CLOUD_WIDTH * CLOUD_HEIGHT * 4);
     f.sky._setCinematic(false);
     assert.ok([...f.sky.buffers.buffers.keys()].every(name => !name.startsWith('cinematic-')));
-    assert.equal(f.residency.usedBytes, 48 * 192 * 128 * 4, 'switching back keeps only the established density catalogue');
+    assert.equal(f.residency.usedBytes, 48 * CLOUD_WIDTH * CLOUD_HEIGHT * 4, 'switching back keeps only the established density catalogue');
   } finally { f.sky.dispose(); }
   assert.equal(f.residency.usedBytes, 0);
 });
 
 test('cinematic tint allocation refusal paints the established current cloud without a partial tint', () => {
-  const f = cacheFixture(192 * 128 * 4);
+  const f = cacheFixture(CLOUD_WIDTH * CLOUD_HEIGHT * 4);
   f.sky.seed = 315;
-  f.sky._cloud = () => ({ width: 192, height: 128 });
+  f.sky._cloud = () => ({ width: CLOUD_WIDTH, height: CLOUD_HEIGHT });
   const out = outputFixture();
   try {
     f.sky._clouds(out.ctx, camera, 1280, 720, 0, 12, 0, { ...frame, cinematicPixel: true });
     assert.ok(out.images.length > 0);
-    assert.ok(out.images.every(({ image }) => image.width === 192 && image.height === 128));
+    assert.ok(out.images.every(({ image }) => image.width === CLOUD_WIDTH && image.height === CLOUD_HEIGHT));
     assert.equal(f.paints(), 0, 'a denied whole variant bundle never starts drawing into it');
   } finally { f.sky.dispose(); }
   assert.equal(f.residency.usedBytes, 0);
 });
 
-test('cinematic sky leaves the Classic gradient recipe exact and selects its sky treatment', () => {
+test('both sky grades use flat steps and Classic preserves the three palette anchors', () => {
   const sky = new RangeSkyRenderer(), seen = [];
   for (const name of ['_milkyWay', '_stars', '_aurora', '_bodies', '_clouds']) sky[name] = (...args) => seen.push([name, args]);
   const classic = outputFixture(), cinematic = outputFixture();
   try {
     sky.draw(classic.ctx, frame);
-    assert.deepEqual(classic.gradients[0].stops, [[0, '#123456'], [.65, '#345678'], [1, '#789abc']]);
+    const stops = classic.gradients[0].stops;
+    assert.deepEqual([stops[0], stops.at(-1)], [[0, 'rgb(18,52,86)'], [1, 'rgb(120,154,188)']]);
+    assert.ok(stops.some(([at, tone]) => at === .6 && tone === 'rgb(52,86,120)'));
+    for (let i = 0; i < stops.length; i += 2) {
+      assert.equal(stops[i][1], stops[i + 1][1], 'each band is a solid colour');
+      if (i) assert.equal(stops[i - 1][0], stops[i][0], 'the boundary has no gradient');
+    }
     sky.draw(cinematic.ctx, { ...frame, cinematicPixel: true });
     assert.notDeepEqual(cinematic.gradients[0].stops, classic.gradients[0].stops);
     assert.equal(seen.find(([name]) => name === '_stars')[1].at(-1), false);
     assert.equal(seen.filter(([name]) => name === '_stars')[1][1].at(-1), true);
-    assert.equal(classic.ctx.imageSmoothingEnabled, true);
+    assert.equal(classic.ctx.imageSmoothingEnabled, false);
   } finally { sky.dispose(); }
 });
 
@@ -141,8 +147,7 @@ test('cinematic sky preserves faint stars and their positions while brightness t
   sky.stars = [.12, .2, .4, .9].map(brightness => ({ brightness, radius: .5, phase: 0, color: 0, direction: [0, .2, -1] }));
   const draw = (time, cinematic) => {
     const stars = [];
-    sky._stars({ save() {}, restore() {}, beginPath() {}, fill() {}, fillRect() {},
-      createRadialGradient: () => ({ addColorStop() {} }), arc: (...args) => stars.push(args),
+    sky._stars({ save() {}, restore() {}, fillRect: (...args) => stars.push(args),
     }, () => ({ visible: true, xFrac: .4, yFrac: .2 }), 1280, 720, 1, time, cinematic);
     return stars;
   };
@@ -174,7 +179,7 @@ test('quality shedding releases cloud variants and mix while retaining cinematic
   assert.ok(banks.length > 0);
   const densities = banks.map(bank => {
     const index = bank.shapeSeed ?? bank.index;
-    const density = f.sky.buffers.ensure(`cloud-${index}`, 192, 128);
+    const density = f.sky.buffers.ensure(`cloud-${index}`, CLOUD_WIDTH, CLOUD_HEIGHT);
     f.sky.painted.add(density); f.sky._cloud(index);
     return density;
   });
@@ -186,13 +191,13 @@ test('quality shedding releases cloud variants and mix while retaining cinematic
   const cinematicNames = () => [...f.sky.buffers.buffers.keys()].filter(name => name.startsWith('cinematic-'));
   try {
     const full = draw(0), richBytes = f.residency.usedBytes, paints = f.paints();
-    assert.ok(cinematicNames().length > 1 && richBytes > banks.length * 192 * 128 * 4);
+    assert.ok(cinematicNames().length > 1 && richBytes > banks.length * CLOUD_WIDTH * CLOUD_HEIGHT * 4);
     draw(1);
     assert.equal(f.paints(), paints, 'q0/q1 share the exact prepared tint recipe');
     assert.equal(f.residency.usedBytes, richBytes);
     const shed = draw(2);
     assert.deepEqual(cinematicNames(), [], 'q2 immediately gives back every tint and mix allocation');
-    assert.equal(f.residency.usedBytes, banks.length * 192 * 128 * 4);
+    assert.equal(f.residency.usedBytes, banks.length * CLOUD_WIDTH * CLOUD_HEIGHT * 4);
     assert.deepEqual(shed.images.map(item => item.image), densities, 'the current established densities still draw');
     assert.deepEqual(shed.gradients, full.gradients, 'the inexpensive cinematic sky grade is retained');
     assert.equal(calls.filter(([name]) => name === '_stars').at(-1)[1].at(-1), true);
@@ -216,18 +221,18 @@ test('manager quality admission releases optional cloud storage before another f
   f.sky._seed(frame.seed); f.sky._setCinematic(true);
   f.sky.draw = () => assert.fail('quality shedding cannot wait for a successful sky draw');
   try {
-    const density = f.sky.buffers.ensure('cloud-7', 192, 128);
+    const density = f.sky.buffers.ensure('cloud-7', CLOUD_WIDTH, CLOUD_HEIGHT);
     f.sky.painted.add(density); f.sky._cloud(7);
     f.sky._cinematicCloud(7, density);
-    f.sky.buffers.ensure('cinematic-cloud-mix', 192, 128);
-    assert.equal(f.residency.usedBytes, 5 * 192 * 128 * 4);
+    f.sky.buffers.ensure('cinematic-cloud-mix', CLOUD_WIDTH, CLOUD_HEIGHT);
+    assert.equal(f.residency.usedBytes, 5 * CLOUD_WIDTH * CLOUD_HEIGHT * 4);
     manager.setCinematicQuality(1);
-    assert.equal(f.residency.usedBytes, 5 * 192 * 128 * 4, 'q1 keeps the unchanged recipe');
+    assert.equal(f.residency.usedBytes, 5 * CLOUD_WIDTH * CLOUD_HEIGHT * 4, 'q1 keeps the unchanged recipe');
     manager.setCinematicQuality(2);
-    assert.equal(f.residency.usedBytes, 192 * 128 * 4, 'q2 returns bytes before terrain/window admission');
+    assert.equal(f.residency.usedBytes, CLOUD_WIDTH * CLOUD_HEIGHT * 4, 'q2 returns bytes before terrain/window admission');
     assert.ok([...f.sky.buffers.buffers.keys()].every(name => !name.startsWith('cinematic-')));
     manager.setCinematicQuality(0);
-    assert.equal(f.residency.usedBytes, 192 * 128 * 4, 'quality recovery allocates only when a sky actually draws');
+    assert.equal(f.residency.usedBytes, CLOUD_WIDTH * CLOUD_HEIGHT * 4, 'quality recovery allocates only when a sky actually draws');
     const cold = Object.assign(Object.create(BiomeManager.prototype), {});
     cold.setCinematicQuality(6);
     assert.equal(cold._highResolutionSkyRenderer, undefined, 'quality notification cannot initialize a hidden renderer');

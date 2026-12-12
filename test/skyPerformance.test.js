@@ -61,13 +61,13 @@ test('the actual star paint responds selectively, preserves anchors and releases
   const paint = effects => {
     const { ctx, ops } = recordingContext();
     sky._stars(ctx, project, 1280, 720, 1, 12, false, null, sampleSkyPerformance(effects));
-    return ops.filter(op => op.kind === 'fill');
+    return ops.filter(op => op.kind === 'rect' && op.rect[2] === 1 && op.rect[3] === 1);
   };
   const quiet = paint(), hit = paint({ accents: [accent(.02, 'snare')] }), released = paint({ accents: [accent(3, 'snare')] });
   assert.equal(hit.length, quiet.length, 'the same fixed catalogue is painted');
-  const changed = hit.filter((op, i) => op.style !== quiet[i].style);
+  const changed = hit.filter((op, i) => op.alpha !== quiet[i].alpha);
   assert.ok(changed.length > 0 && changed.length < hit.length * .2, 'a percussion hit reaches a spatially sparse family');
-  assert.deepEqual(hit.map(op => op.path[0].slice(1, 3)), quiet.map(op => op.path[0].slice(1, 3)));
+  assert.deepEqual(hit.map(op => op.rect.slice(0, 2)), quiet.map(op => op.rect.slice(0, 2)));
   assert.deepEqual(released, quiet, 'released notes leave no frame-history residue');
   assert.deepEqual(paint({ accents: [accent(.02, 'snare')] }), hit);
 });
@@ -123,7 +123,7 @@ test('the complete sky draw dispatches its music score without allocating anothe
   const draw = effects => {
     const { ctx, ops } = recordingContext();
     assert.equal(sky.draw(ctx, { ...frame, effects }), true);
-    assert.equal(ctx.imageSmoothingEnabled, true);
+    assert.equal(ctx.imageSmoothingEnabled, false);
     return ops;
   };
   const quiet = draw(), loud = draw(music());

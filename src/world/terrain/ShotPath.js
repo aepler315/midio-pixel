@@ -11,6 +11,7 @@
 // view follow a uniform Catmull-Rom spline in s (C1), never a polyline.
 //
 // Local scene axes: X east, Y up, Z south, metres (SceneTravel).
+import { finishPreparation } from '../alpine/PreparationSteps.js';
 
 /** Metres of progress per radian of aim rotation. */
 export const AIM_PROGRESS_M = 400;
@@ -66,18 +67,24 @@ export function splineAt(points, t) {
  * length. Returns { eye, aim, fov, s } typed arrays with roughly one sample
  * per `spacingM` of progress (at least `minSamples`).
  */
-export function samplePath({ eyes, aims, fovs, spacingM = 25, minSamples = 8 }) {
+export function samplePath(options) {
+  return finishPreparation(samplePathSteps(options));
+}
+
+/** Playback can prepare a long rail over multiple animation frames. */
+export function* samplePathSteps({ eyes, aims, fovs, spacingM = 25, minSamples = 8, subdivisions = 48 }) {
   const n = eyes.length;
   if (n < 2 || aims.length !== n) throw new Error('path needs matching eye and aim control points');
-  const fovList = Array.isArray(fovs) ? fovs : Array(n).fill(fovs);
+  const fovList = Array.isArray(fovs) ? fovs.map(v => [v, 0, 0]) : null;
   // Fine pass to measure progress, then resample uniformly in progress.
-  const fine = Math.max(64, (n - 1) * 48);
+  const fine = Math.max(64, (n - 1) * subdivisions);
   const fe = [], fa = [], ff = [];
   for (let k = 0; k <= fine; k++) {
     const t = (k / fine) * (n - 1);
     fe.push(splineAt(eyes, t));
     fa.push(splineAt(aims, t));
-    ff.push(splineAt(fovList.map((v) => [v, 0, 0]), t)[0]);
+    ff.push(fovList ? splineAt(fovList, t)[0] : fovs);
+    if ((k & 511) === 511) yield;
   }
   const fs = progressOf(fe, fa), total = fs[fine];
   const count = Math.max(minSamples, Math.ceil(total / spacingM) + 1);

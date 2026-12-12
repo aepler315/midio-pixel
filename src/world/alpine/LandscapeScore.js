@@ -6,6 +6,7 @@ import { compileSongprintOrbitScore } from './SongprintOrbitScore.js';
 import { compileSongprintWeather, songprintWeatherAt } from './SongprintAtmosphere.js';
 import { compileLandRise, compileStageRise } from './LandRise.js';
 import { compileCinematicPulse } from './CinematicPulse.js';
+import { cloudSeaFor } from './CloudSea.js';
 import { compileDualSummitsPerformance } from './DualSummitsPerformance.js';
 import { compileDualSummitsMusic } from './DualSummitsMusic.js';
 import { lastAudibleMs, sectionTrust } from './EffectsMusic.js';
@@ -95,6 +96,15 @@ export function compileLandscapeScore({ energyCurves, sections = [], timeline = 
   const activePhrase = previous?.phrases.find(p => p.startMs <= committedThroughMs && p.endMs > committedThroughMs);
   const activeWeather = previous?.episodes.find(e => e.startMs - 6000 <= committedThroughMs && e.endMs + 4000 > committedThroughMs);
   const freezeThroughMs = previous ? Math.max(committedThroughMs, activePhrase?.endMs || 0, activeWeather?.endMs || 0) : -1;
+  const sea = cloudSeaFor({ energyCurves, durationMs: duration });
+  // Weather is sampled separately from lens/pose. A late correction
+  // consults just the retained cloud curve, never the entire previous score.
+  const cloudSeaAt = (timeMs) => {
+    if (!previous?.cloudSeaAt || timeMs >= freezeThroughMs + 18000) return sea.at(timeMs);
+    const prior = previous.cloudSeaAt(timeMs);
+    if (timeMs <= freezeThroughMs) return prior;
+    return prior + (sea.at(timeMs) - prior) * ease((timeMs - freezeThroughMs) / 18000);
+  };
   const strikesFor = episode => {
     const attacks = timeline.filter(e => (e.role === 'RHYTHM' || e.channel === 9)
       && [35, 36, 38, 40, 49, 52, 55, 57].includes(e.pitch)
@@ -166,7 +176,7 @@ export function compileLandscapeScore({ energyCurves, sections = [], timeline = 
     const phrase = phrases.find(p => t >= p.startMs && t < p.endMs);
     const energy01 = unit(read(t));
     const camera = { ...rangeCameraMoveAt({ timeMs: t, sections: phrases, durationMs: duration, seed,
-      cadenceMs, preview: !!options.preview, pulse }) };
+      cadenceMs, preview: !!options.preview, pulse, catalog: options.catalog }) };
     if (previous && t < freezeThroughMs + 6000) {
       const old = previous.at(t, options).camera, k = ease((t - freezeThroughMs) / 6000);
       for (const key of ['dolly', 'yaw', 'crane', 'truck']) camera[key] = old[key] + (camera[key] - old[key]) * k;
@@ -190,6 +200,13 @@ export function compileLandscapeScore({ energyCurves, sections = [], timeline = 
   };
   const riseState = (t, options) => {
     const held = options.preview ? 1 : riseOverride;
+    // A catalog rail looks across the lake at a narrow viewing angle. At
+    // raw opening height that crop can land entirely above the skyline.
+    // Keep relief visible from the start and converge on the same peaks.
+    if (options.catalog) {
+      const natural = rise.at(t);
+      return { rise01: held ?? natural + .56 * (1 - natural) ** 2, slotRise01: null };
+    }
     if (!stageRise || (stage?.signaturePerformance === 'dual-summits' && options.signature === false))
       return { rise01: held ?? rise.at(t), slotRise01: null };
     if (held != null) return { rise01: held, slotRise01: heldSlots(held) };
@@ -198,7 +215,7 @@ export function compileLandscapeScore({ energyCurves, sections = [], timeline = 
     const revealed = composed ? songprintReveal?.raiseSlots?.(t, natural) ?? natural : natural;
     // The inland region has an established valley floor and foothills at
     // the opening. Its remaining relief still follows the shared slot rise.
-    const ground01 = composed && stage.inland ? .48 * (admittedMs > 0 ? ease((t - admittedMs) / 6000) : 1) : 0;
+    const ground01 = composed && stage.inland ? .80 * (admittedMs > 0 ? ease((t - admittedMs) / 6000) : 1) : 0;
     const slotRise01 = ground01 ? Object.freeze(Object.fromEntries(stageRise.slotIds.map(id =>
       [id, ground01 + (1 - ground01) * revealed[id]]))) : revealed;
     let sum = 0;
@@ -207,7 +224,7 @@ export function compileLandscapeScore({ energyCurves, sections = [], timeline = 
   };
   return Object.freeze({ durationMs: duration, songprint, songprintAdmittedMs: admittedMs, phrases, episodes: weather, freezeThroughMs, lensCues, cadenceMs,
     ...(songprintWeatherGestures?.length ? { songprintWeatherGestures } : {}),
-    pulse, riseEndMs: rise.endMs, riseProgressAt: rise.progressAt, stageRise, signatureScore, songprintOrbit, at: stateAt });
+    cloudSeaAt, pulse, riseEndMs: rise.endMs, riseProgressAt: rise.progressAt, stageRise, signatureScore, songprintOrbit, at: stateAt });
 }
 
 const cache = new WeakMap();

@@ -72,3 +72,26 @@ test('free grains preserve each authored opacity through a scene fade', () => {
     assert.equal(ctx.rects[0][4], ctx.arcs[0][2], kind);
   }
 });
+
+test('native weather falls in whole pixels between terrain partitions, independent of the old ground', () => {
+  const { manager } = fixture();
+  const rain = new ParticleField({ kind: 'rain', color: '#ddecf8', count: 2, speed: 0 }, 1280, 720, 315);
+  Object.assign(rain.particles[0], { x: 22.7, y: 490.1, vx: -190, vy: 515 });
+  rain.particles[1].state = 'splash';
+  Object.assign(manager, { nativeSky: true, weatherFields: new Map([['rain', rain]]),
+    drawnWeatherKind: () => 'rain', _activeWeatherIntensity: 1, openingGain: .8 });
+  const draw = mul => {
+    const ctx = drawingContext();
+    ctx.setTransform(.25, 0, 0, .25, .4, .7);
+    BiomeManager.prototype._drawMidDepthLife.call(manager, ctx, {}, { ...frame, ctx }, { ...options, particleMul: mul });
+    assert.equal(ctx.arcs.length, 0);
+    assert.equal(ctx.getTransform().a, .25);
+    return ctx.rects;
+  };
+  const snow = draw(0), both = draw(1);
+  assert.equal(snow.length, 2, 'two biome flakes with director particles shed');
+  assert.deepEqual(both.slice(0, snow.length), snow);
+  assert.deepEqual(both.slice(snow.length).map(r => r.slice(0, 4)), [[6, 123, 1, 1], [6, 122, 1, 1], [6, 121, 1, 1]]);
+  assert.ok(both.at(-1)[4] < both.at(-2)[4], 'the leading cell is brighter than the tail');
+  assert.ok(both.at(-3)[4] <= .8 * .36);
+});

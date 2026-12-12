@@ -104,7 +104,7 @@ const pixelReadable = (text) => !pixelFontText(text).includes('[U+');
  *  Null when the card has text the pixel font cannot draw. */
 export function layoutPixelTitleCard(card, { grid = pixelGrid() } = {}) {
   if (!card || !pixelReadable(card.title) || (card.artist && !pixelReadable(card.artist))) return null;
-  const unit = pixelUnit(grid), margin = 8 * unit, maxWidth = grid.width - 2 * margin;
+  const unit = Math.round(pixelUnit(grid)), margin = 8 * unit, maxWidth = grid.width - 2 * margin;
   const charsAt = (scale) => Math.max(1, Math.floor((maxWidth / scale + 1) / PIXEL_ADVANCE));
   // A big title when it fits in two lines, else the caption size.
   let titleScale = 2 * unit, title = wrapPixel(card.title, charsAt(titleScale), 2);
@@ -142,19 +142,36 @@ export function drawPixelTitleCard(ctx, card, songMs, { grid = pixelGrid() } = {
   if (!(alpha > 0)) return null;
   const layout = layoutPixelTitleCard(card, { grid });
   if (!layout) {
-    // Glyphs the pixel font lacks: the smooth card, scaled onto the grid.
+    // Native-grid fallback for scripts outside the bitmap alphabet.
+    // Rasterize directly into the scene, keeping the lower-third layout.
+    const unit = Math.max(1, Math.round(pixelUnit(grid)));
     ctx.save();
-    ctx.scale(grid.width / 1280, grid.height / 720);
-    drawTitleCard(ctx, { width: 1280, height: 720 }, card, songMs);
+    ctx.textAlign = 'center';
+    ctx.globalAlpha = alpha;
+    const x = Math.floor(grid.width / 2), y = grid.height - 12 * unit;
+    for (const [text, baseline, size] of [[card.title, y - (card.artist ? 14 * unit : 0), 15], [card.artist, y, 10]]) {
+      if (!text) continue;
+      ctx.font = '600 ' + (size * unit) + 'px ' + FONT;
+      ctx.fillStyle = '#191727';
+      ctx.fillText(text, x + unit, baseline + unit, grid.width - 16 * unit);
+      ctx.fillStyle = text === card.title ? PIXEL_COLORS.title : PIXEL_COLORS.artist;
+      ctx.fillText(text, x, baseline, grid.width - 16 * unit);
+    }
     ctx.restore();
     return null;
   }
   ctx.save();
-  backdrop(ctx, grid.width, grid.height, alpha);
+  // Brief, unboxed identification. Leave the valley and horizon visible.
+  const last = layout.lines.at(-1);
+  const dy = grid.height - last.y - PIXEL_LINE_ADVANCE * last.scale - 10 * layout.unit;
   ctx.globalAlpha = alpha;
   for (const line of layout.lines) {
+    if (line.kind === 'eyebrow') continue;
+    const y = line.y + dy;
+    ctx.fillStyle = '#191727';
+    drawPixelText(ctx, line.text, line.x + layout.unit, y + layout.unit, line.scale);
     ctx.fillStyle = PIXEL_COLORS[line.kind];
-    drawPixelText(ctx, line.text, line.x, line.y, line.scale);
+    drawPixelText(ctx, line.text, line.x, y, line.scale);
   }
   ctx.restore();
   return layout;

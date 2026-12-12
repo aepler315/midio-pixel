@@ -2,6 +2,7 @@
 // reach the UI. Start npm start first. node tools/car-mode-smoke.mjs [url]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { loadPlaybackFixture } from './lib/playback-fixture.mjs';
 import { withLegacyRange } from './lib/allWorlds.mjs';
 
 const url = process.argv[2] || 'http://127.0.0.1:8080';
@@ -17,8 +18,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   // A HUD test, not a scenery test: pin the painted Range (see withLegacyRange).
   await page.goto(withLegacyRange(url));
-  await page.locator('#demoBtn').click();
-  // The sample starts straight in Landscape once it is analysed.
+  await loadPlaybackFixture(page);
   await page.locator('#hud:not(.hidden)').waitFor({ timeout: 90000 });
   await page.waitForFunction(() => !!window.__SMW?.carMode);
 

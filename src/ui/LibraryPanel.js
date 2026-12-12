@@ -111,6 +111,9 @@ export class LibraryPanel {
     // --- toolbar
     const toolbar = el('div', 'libraryToolbar');
 
+    // Opening a native dialog on Android must not immediately summon
+    // the keyboard and cover the first songs.
+    this.closeBtn.autofocus = true;
     this.searchEl = document.createElement('input');
     this.searchEl.type = 'search';
     this.searchEl.className = 'librarySearch';
@@ -238,14 +241,17 @@ export class LibraryPanel {
 
   // --- public API ---------------------------------------------------------
 
-  setRoot({ name, persistable = true, trackCount = 0 } = {}) {
+  setRoot({ name, persistable = true, trackCount = 0, playable = true, hasHandle = persistable, filesOnly = false } = {}) {
     this.folderName = name || 'Library';
     this.titleEl.textContent = name ? `Library — ${name}` : 'Your library';
-    this.subEl.textContent = persistable
-      ? `${trackCount.toLocaleString()} tracks, read straight off your disk. Nothing is uploaded.`
-      : `${trackCount.toLocaleString()} tracks remembered. This browser can't reopen the folder on its own — pick it again to play from it.`;
+    const count = `${trackCount.toLocaleString()} ${trackCount === 1 ? 'track' : 'tracks'}`;
+    const availability = persistable ? 'Stored on this device'
+      : playable ? 'Available until you reload' : 'Choose your music again to play';
+    this.subEl.textContent = `${count} · ${availability}`;
+    this.changeBtn.textContent = filesOnly ? 'Change playlist' : 'Change folder';
+    this.changeBtn.title = filesOnly ? 'Select music files' : 'Choose a different music folder';
     this.forgetBtn.classList.toggle('hidden', !name);
-    this.rescanBtn.classList.toggle('hidden', !name);
+    this.rescanBtn.classList.toggle('hidden', !name || !hasHandle);
   }
 
   setTracks(tracks) {

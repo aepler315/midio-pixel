@@ -2,6 +2,7 @@ import { CROWN_GLSL } from './ForestProfile.js';
 import { HORIZON_GLSL } from './TerrainOcclusion.js';
 import { CINEMATIC_LIGHTING_GLSL } from './CinematicLighting.js';
 import { SUMMIT_LIGHT_GLSL } from './SongprintAtmosphere.js';
+import { TERRAIN_MUSIC_GLSL } from './TerrainMusicLight.js';
 export { CROWN_GLSL, crownHalfWidth } from './ForestProfile.js';
 // Range v2 forest instances on the GPU (Task 10): near conifers as small
 // instanced meshes, the middle distance as instanced camera-facing
@@ -57,6 +58,7 @@ export const TREE_COMMON = /* glsl */`
   uniform vec3 uCameraPos;
   // The score and storm's wind (ForestWind): x sway gain, y downwind lean.
   uniform vec2 uWind;
+  uniform vec4 uValleyLight;
   in vec3 iPos;
   in vec2 iSize;   // height, width (metres)
   in vec2 iVar;    // variant, id 0..1
@@ -103,6 +105,11 @@ export const TREE_COMMON = /* glsl */`
     vec2 lean = normalize(vec2(viewMatrix[0][0], viewMatrix[2][0]) + 1e-5) * gust.x * ${GUST_LEAN.toFixed(3)};
     // Downwind along the fixed world wind the clouds drift on, not camera right.
     lean += vec2(${WIND_DIR[0].toFixed(6)}, ${WIND_DIR[1].toFixed(6)}) * uWind.y;
+    // A soft local gust rolls out ahead of the low notes in the valley.
+    // Measure at the root, so the mesh, billboard and depth passes agree.
+    vec2 delta = (iPos.xz - uValleyLight.xy) * (.45 * uValleyLight.z);
+    float pressure = max(0., 1. - dot(delta, delta));
+    lean += delta * (.068 * pressure * uValleyLight.w);
     return (sway + lean) * iSize.x * y01 * y01;
   }
 `;
@@ -222,6 +229,7 @@ const SHADE = /* glsl */`
   ${FOREST_DISTANCE_GLSL}
   ${CINEMATIC_LIGHTING_GLSL}
   ${SUMMIT_LIGHT_GLSL}
+  ${TERRAIN_MUSIC_GLSL}
   ${HORIZON_GLSL}
   // The grid (uGridOrigin/uGridExtent, for the baked horizon).
   ${DEFORM_GLSL}
@@ -293,6 +301,7 @@ const SHADE = /* glsl */`
     float backlight = pow(max(dot(-uLightDir, toViewer), 0.0), 2.0);
     float backface = max(-dot(n, uLightDir), 0.0);
     float crown = smoothstep(0.15, 0.8, vLocal.y);
+    lit += terrainMusicLight(world.xz, dist, .11, crown, crown) * (.27 + .55 * crown);
     float thin = mix(0.35, 1.0, 1.0 - core);
     lit += base * uLightColor * (uSolarTransmission * backlight * backface * crown * thin) * sunVis;
     // A passing gust turns the crowns' pale sides up to the sky and key
@@ -304,7 +313,8 @@ const SHADE = /* glsl */`
     }
     float heightTerm = exp(-max(0.0, world.y - uCameraPos.y * 0.25) * uAirHeightFalloff);
     float air = 1.0 - exp(-dist * uAirDensity * (0.35 + 0.65 * heightTerm));
-    float mist = mistAmount(uCameraPos, world);
+    float mistCrown;
+    float mist = mistAmount(uCameraPos, world, mistCrown);
     vec3 surface = tonemap(lit * uExposure);
     if (uCinematic.x > .5) {
       mist = cinematicMistAmount(mist, dist, uMistFill);
@@ -315,6 +325,7 @@ const SHADE = /* glsl */`
     vec3 airColor = uAirColor;
     if (uCinematic.x > .5) {
       mistColor = cinematicMistColor(mistColor, uSkyZenith, dist);
+      mistColor = mix(mistColor, uMistColor, mistCrown);
       airColor = cinematicMistColor(airColor, uSkyZenith, dist);
     }
     // Forward scatter toward the key, as the ground's mist (no cloud
@@ -588,6 +599,8 @@ export function createForest(THREE, placed, uniforms, { partitioned = true, fore
     uOpeningCoverage: uniforms.uOpeningCoverage || { value: null },
     uFarForest: uniforms.uFarForest || { value: new THREE.Vector4() },
     uSummitLight: uniforms.uSummitLight || { value: new THREE.Vector4(0, 0, 0, 0) },
+    uCrestLight: uniforms.uCrestLight || { value: new THREE.Vector4(0, 0, 0, 0) },
+    uValleyLight: uniforms.uValleyLight || { value: new THREE.Vector4(0, 0, 0, 0) },
     uSummitFalloff: uniforms.uSummitFalloff || { value: new THREE.Vector3() },
     uCinematic: uniforms.uCinematic || { value: new THREE.Vector4(0, 1, .5, .18) },
     uCinematicAir: uniforms.uCinematicAir || { value: new THREE.Vector4(1, 1, 0, 0) },

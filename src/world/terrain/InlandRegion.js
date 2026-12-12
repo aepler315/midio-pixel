@@ -13,19 +13,20 @@
 //
 // The river region is a pure function of the field (the Songprint outline) and the
 // stage geometry, so one recording always rebuilds the same region. No value
-// is drawn from a hash of the recording: every design choice is a continuous
-// function of the outline, and the fine noise is one fixed ground shared by
+// is drawn from a hash of the recording: continuous outline traits shape
+// the relief, and the fine noise is one fixed ground shared by
 // every song, laid out in the region's own frame. A close outline (another
 // recording of the song) therefore builds a close landform, and a small turn
 // of the region turns the same land. The erosion itself still amplifies
 // small differences, as drainage does, so close is not identical.
 import { clamp01, lerp } from '../../utils/math.js';
-import { cutOffChannelFolds, migrateChannel } from './ChannelMigration.js';
+import { cutOffChannelFolds, joinMigratedMouth, migrateChannel } from './ChannelMigration.js';
 import { inlandCharacter } from './InlandTerrain.js';
-import { riverHalfWidthM, riverIslandDistance, riverIslandHeightM, riverWetHalfWidthM, sampleRiverbed, simulateRiverbeds } from './Riverbed.js';
+import { inlandLakeSteps } from './InlandLakes.js';
+import { riverHalfWidthM, riverIslandDistance, riverIslandHeightM, riverWetHalfWidthM, sampleRiverbed, riverbedSteps } from './Riverbed.js';
 import { INLAND_RIVER_FLOW as REGION_RIVER_FLOW, INLAND_MAX_DRY_FLOW as REGION_MAX_DRY_FLOW } from '../alpine/TerrainPackage.js';
 
-export const INLAND_REGION_VERSION = 5;
+export const INLAND_REGION_VERSION = 6;
 // Rivers this large carry the low flight and keep the finest mesh.
 const FLOWN_AREA_KM2 = 150;
 const FLOWN_TRIBUTARIES = 3;
@@ -204,7 +205,10 @@ export function songSpine(field, design, halfM) {
   });
   const cum = new Float64Array(n + 1);
   for (let i = 0; i < n; i++) cum[i + 1] = cum[i] + pace[i];
-  const lengthM = Math.max(18000, Math.min(66000, n * stepMs / 1000 * 118));
+  // Brief recordings use a shorter valley. The 18 km layout reserved for
+  // full songs would otherwise force a 30 s track to cover 600 m/s.
+  const seconds = n * stepMs / 1000;
+  const lengthM = Math.max(3200, Math.min(18000, seconds * 182), Math.min(66000, seconds * 118));
   // Arc length of the axis curve as a function of the along coordinate.
   const axisPoint = a => { const c = axisAcross(design, a, halfM); return [a * east - c * north, a * north + c * east]; };
   const arcOver = span => {
@@ -396,8 +400,8 @@ const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]
  * Coarse regional landform: uplift, then implicit stream-power incision
  * (Braun & Willett 2013) with depression routing by priority flood, and a
  * little hillslope diffusion. Returns heights (0..1 relative), receivers,
- * drainage area in cells and the outlet set. A generator, one iteration per
- * step, so a browser load can yield between them.
+ * drainage area in cells and the outlet set. Subdivide even a single
+ * erosion pass so a load can yield or be cancelled mid-watershed.
  */
 export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE, iterations = 64 } = {}) {
   const N = n * n, dx = 2 * halfM / (n - 1);
@@ -406,6 +410,7 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
   const outlet = new Uint8Array(N);
   let mouthCell = 0, mouthCost = Infinity;
   for (let i = 0; i < N; i++) {
+    if ((i & 4095) === 4095) yield 'uplift';
     const x = xAt(i), z = zAt(i);
     U[i] = upliftAt(field, design, massifs, halfM, x, z);
     // Cell-scale roughness seeds a branching network instead of parallel
@@ -435,6 +440,7 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
   // Drainage area is a whole number of cells: tabulate area^m once.
   const powArea = new Float64Array(N + 1);
   for (let a = 1; a <= N; a++) powArea[a] = Math.pow(a, m);
+  yield 'erodibility';
   const offsets = D8.map(([ox, oz]) => oz * n + ox);
   const border = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const gx = i % n, gz = (i / n) | 0; border[i] = gx === 0 || gz === 0 || gx === n - 1 || gz === n - 1 ? 1 : 0; }
@@ -453,8 +459,10 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
     const flood = !erode || it % 6 === 0;
     if (flood) {
       done.fill(0); heap.n = 0;
+      let visited = 0;
       for (let i = 0; i < N; i++) if (outlet[i]) { heap.push(h[i], i); done[i] = 1; filled[i] = h[i]; rcv[i] = i; }
       while (heap.n) {
+        if ((++visited & 8191) === 0) yield 'flood';
         const c = heap.pop();
         for (let q = 0; q < 8; q++) {
           if (!inside(c, q)) continue;
@@ -476,6 +484,7 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
     const o0 = offsets[0], o1 = offsets[1], o2 = offsets[2], o3 = offsets[3];
     const o4 = offsets[4], o5 = offsets[5], o6 = offsets[6], o7 = offsets[7];
     for (let i = 0; i < N; i++) {
+      if ((i & 32767) === 32767) yield 'descent';
       if (outlet[i]) continue;
       const fi = filled[i];
       let w0, w1, w2, w3, w4, w5, w6, w7;
@@ -510,6 +519,7 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
       else if (!(w7 > 0)) q = w6 > 0 ? 6 : w5 > 0 ? 5 : w4 > 0 ? 4 : w3 > 0 ? 3 : w2 > 0 ? 2 : w1 > 0 ? 1 : 0;
       rcv[i] = i + offsets[q]; diag[i] = q > 3 ? 1 : 0;
     }
+    yield 'drainage';
     donors.fill(-1);
     for (let i = 0; i < N; i++) if (rcv[i] !== i) { next[i] = donors[rcv[i]]; donors[rcv[i]] = i; }
     let head = 0, tail = 0;
@@ -527,6 +537,7 @@ export function* coarseLandformSteps(field, design, massifs, { halfM, n = COARSE
       for (let i = 0; i < N; i++) if (filled[i] > h[i]) h[i] = filled[i];
       break;
     }
+    yield 'incision';
     // Implicit stream-power incision from the outlets upwards. Hollows
     // keep sediment to their spill level.
     const kdt = K * dt;
@@ -738,10 +749,33 @@ function bicubicSampler(values, n, halfM) {
   };
 }
 
-function segmentIndex(rivers, halfM) {
-  const cols = Math.ceil(2 * halfM / SEG_BUCKET_M) + 1;
-  const buckets = new Map(), islandBuckets = new Map();
+// Keep the inner window free of clamping and generator suspension checks.
+// The radius-five disk is unchanged at the boundary: clamped neighbours
+// there were duplicates of posts already inside the same disk.
+function reliefRows(rel, out, n, reliefM, rows, offsets, first, last) {
+  const r = (rows.length - 1) / 2;
+  for (let j = first; j < last; j++) for (let i = 0; i < n; i++) {
+    const cell = j * n + i;
+    let top = 0;
+    if (i >= r && i < n - r && j >= r && j < n - r) {
+      for (let k = 0; k < offsets.length; k++) top = Math.max(top, rel[cell + offsets[k]]);
+    } else {
+      for (let z = Math.max(0, j - r); z <= Math.min(n - 1, j + r); z++) {
+        const half = rows[z - j + r];
+        for (let x = Math.max(0, i - half); x <= Math.min(n - 1, i + half); x++)
+          top = Math.max(top, rel[z * n + x]);
+      }
+    }
+    out[cell] = (top - rel[cell]) * reliefM;
+  }
+}
+
+function* segmentIndex(rivers, halfM) {
   const reach = 2600;
+  // Extended buckets may have a negative index near the west edge.
+  // Pad both sides to keep those keys distinct from the previous row.
+  const cols = Math.ceil(2 * halfM / SEG_BUCKET_M) + 2 * Math.ceil(reach / SEG_BUCKET_M) + 2;
+  const buckets = new Map(), islandBuckets = new Map();
   const key = (i, j) => j * cols + i;
   const cell = v => Math.floor((v + halfM) / SEG_BUCKET_M);
   for (const river of rivers) {
@@ -757,10 +791,16 @@ function segmentIndex(rivers, halfM) {
       }
     }
     for (let k = 1; k < river.points.length; k++) {
+      if ((k & 1023) === 1023) yield 'segments';
       const a = river.points[k - 1], b = river.points[k];
       const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
       if (!(len2 > 0)) continue;
-      const seg = { a, b, dx, dz, inv: 1 / len2, river };
+      // Match the bank atlas' envelope where the channel expands into
+      // the lake. On those reaches the true shore can lie well past the
+      // radius at the ordinary perpendicular projection.
+      const slope = a.lakeDepthM || b.lakeDepthM ? (b.channelM - a.channelM) / Math.sqrt(len2) : 0;
+      const offset = Math.abs(slope) < 1 ? slope / Math.sqrt(1 - slope * slope) : 0;
+      const seg = { a, b, dx, dz, inv: 1 / len2, river, offset, slope };
       for (let j = cell(Math.min(a.z, b.z) - reach); j <= cell(Math.max(a.z, b.z) + reach); j++) {
         for (let i = cell(Math.min(a.x, b.x) - reach); i <= cell(Math.max(a.x, b.x) + reach); i++) {
           const kk = key(i, j);
@@ -801,6 +841,49 @@ function spineCourse(field, design, height, reliefM, floorM) {
   return { id: 0, joins: null, trunk: true, flown: true, spine: true, areaKm2: 0, points };
 }
 
+// A young cone can stand on an old, dissected shoulder. Select only dry
+// divides clear of the flight, surveyed rock, lakes and channel apron.
+// The same cone is sampled in world metres at every tile resolution.
+function volcanicVent(region, field, massifs) {
+  const { spine, east, north } = region.design;
+  const activity = trait(blend(field.shape[5], field.shape[3]));
+  if (!spine || activity < .63) return null;
+  const radiusM = 1660 + 440 * activity;
+  let best, cost = Infinity;
+  for (let i = 0; i < spine.points.length; i += 8) {
+    const p = spine.points[i];
+    if (p.arc < .13 * spine.lengthM || p.arc > .89 * spine.lengthM) continue;
+    for (let offset = 3600; offset <= 10800; offset += 720) for (const sign of [-1, 1]) {
+      const x = p.x - sign * offset * north, z = p.z + sign * offset * east;
+      if (Math.max(Math.abs(x), Math.abs(z)) > region.halfM - radiusM
+        || massifs.some(m => Math.hypot(m.x - x, m.z - z) < 1.25 * m.radiusM + radiusM)) continue;
+      const sample = region.sample(x, z);
+      if (sample.distanceM < radiusM + 500 || sample.heightM < region.floorM + .28 * region.reliefM) continue;
+      const score = offset + Math.abs(p.arc - spine.lengthM * trait(field.shape[1])) * .18
+        - (sample.heightM - region.floorM);
+      if (score >= cost || spine.points.some(q => Math.hypot(q.x - x, q.z - z) < radiusM + 500)) continue;
+      const rise = radiusM * (.35 + .1 * activity);
+      best = { id: 'vent', x, z, radiusM, rimM: sample.heightM + rise, rise };
+      cost = score;
+    }
+  }
+  return best;
+}
+
+function coneSurface(vent, ground, x, z) {
+  const dx = x - vent.x, dz = z - vent.z;
+  if (Math.abs(dx) >= vent.radiusM || Math.abs(dz) >= vent.radiusM) return ground;
+  const radius = Math.hypot(dx, dz) / vent.radiusM;
+  if (radius >= 1) return ground;
+  // Flutes run radially down the cone. The summit collapses into a
+  // recessed crater. Preserve more of the original spurs at the toe.
+  const angle = Math.atan2(dz, dx);
+  const flute = .055 * Math.sin(7 * angle + radius) + .03 * Math.sin(13 * angle - 2 * radius);
+  const r = radius * (1 + flute);
+  const cone = vent.rimM - vent.rise * (1.24 * Math.max(0, r - .19) + .25 * smooth((.19 - r) / .15));
+  return lerp(ground, cone, 1 - smooth((radius - .24) / .76));
+}
+
 /**
  * Build the sampled region.
  *   field    makeInlandTerrain result (outline, its shape, direction, relief)
@@ -812,6 +895,7 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
   if (!field.character) field = { ...field, character: inlandCharacter(field) };
   const design = regionDesign(field, massifs, halfM);
   const coarse = yield* coarseLandformSteps(field, design, massifs, { halfM, n });
+  yield 'relief';
   // Normalise the relative surface to the recording's relief.
   let lo = Infinity, hi = -Infinity;
   for (const v of coarse.h) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -827,23 +911,27 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
       const r = coarse.rcv[i];
       drain[i] = r === i || coarse.area[i] * cellKm2 >= design.riverAreaKm2 ? rel[i] : drain[r];
     }
-    const core = [];
+    const core = new Float64Array(Math.ceil(.6 * coarse.n + 1) ** 2);
+    let count = 0;
     const cn = coarse.n;
     for (let i = 0; i < rel.length; i++) {
       const outcrop = smooth((coarse.U[i] - .62) / .78);
       const rock = clamp01((1.21 - coarse.Kmap[i]) / .69);
       rel[i] = drain[i] + design.handGain * (1 + outcrop * (.48 + .85 * rock)) * (rel[i] - drain[i]);
       const gx = i % cn, gz = (i / cn) | 0;
-      if (Math.abs(gx - cn / 2) < cn * .3 && Math.abs(gz - cn / 2) < cn * .3) core.push(rel[i]);
+      if (Math.abs(gx - cn / 2) < cn * .3 && Math.abs(gz - cn / 2) < cn * .3) core[count++] = rel[i];
     }
     // Scale to the travelled core; the outer ground may stand higher.
-    core.sort((a, b) => a - b);
-    const top = core[Math.floor(core.length * .995)], bottom = core[0];
+    yield 'core';
+    core.subarray(0, count).sort();
+    const top = core[Math.floor(count * .995)], bottom = core[0];
     for (let i = 0; i < rel.length; i++) rel[i] = Math.max(0, (rel[i] - bottom) / (top - bottom));
   }
+  yield 'mantle';
   const colluvium = yield* mantleHillslopes(rel, coarse, design);
   coarse.h = rel;
   const floorM = baseM + 40;
+  yield 'heads';
   const rivers = traceRivers(coarse, reliefM, floorM, design.riverAreaKm2);
   yield 'rivers';
   const height = bicubicSampler(rel, coarse.n, halfM);
@@ -852,13 +940,15 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
   const reliefLattice = new Float64Array(rel.length);
   {
     const { n: cn } = coarse, r = 5;
-    for (let j = 0; j < cn; j++) for (let i = 0; i < cn; i++) {
-      let top = 0;
-      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-        const a = Math.max(0, Math.min(cn - 1, i + di)), b = Math.max(0, Math.min(cn - 1, j + dj));
-        if (di * di + dj * dj <= r * r) top = Math.max(top, rel[b * cn + a]);
-      }
-      reliefLattice[j * cn + i] = (top - rel[j * cn + i]) * reliefM;
+    const rows = [], offsets = [];
+    for (let dz = -r; dz <= r; dz++) {
+      const half = Math.floor(Math.sqrt(r * r - dz * dz));
+      rows.push(half);
+      for (let dx = -half; dx <= half; dx++) offsets.push(dz * cn + dx);
+    }
+    for (let j = 0; j < cn; j += 32) {
+      reliefRows(rel, reliefLattice, cn, reliefM, rows, offsets, j, Math.min(cn, j + 32));
+      yield 'walls';
     }
   }
   const localRelief = bicubicSampler(reliefLattice, coarse.n, halfM);
@@ -867,7 +957,9 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
   // rivers spread across a broad floor.
   const { east, north } = field;
   const flightCourse = design.peaks ? spineCourse(field, design, height, reliefM, floorM) : null;
+  let stations = 0;
   for (const river of rivers) for (const p of river.points) {
+    if ((++stations & 2047) === 0) yield 'stations';
     p.relief = localRelief(p.x, p.z);
     p.colluviumM = colluvium[p.cell];
     p.erodibility = coarse.Kmap[p.cell];
@@ -891,11 +983,13 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
   const byId = new Map(rivers.map(r => [r.id, r]));
   const original = new Map(rivers.map(r => [r.id, r.points]));
   for (const river of rivers) {
+    yield 'migration';
     let pts = river.points;
     const n = pts.length;
     if (n < 6 || river.spine) continue;
     // Follow the parent's moved junction, easing the tail onto it.
     const parent = river.joins !== null ? byId.get(river.joins) : null;
+    let junctionIndex = -1;
     if (parent && parent.points !== original.get(parent.id)) {
       const end = pts[n - 1], before = original.get(parent.id);
       let k = 0, best = Infinity;
@@ -903,7 +997,8 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
         const d = Math.hypot(before[i].x - end.x, before[i].z - end.z);
         if (d < best) { best = d; k = i; }
       }
-      const junction = parent.points[k];
+      junctionIndex = Math.min(k, parent.points.length - 1);
+      const junction = parent.points[junctionIndex];
       const dx = junction.x - end.x, dz = junction.z - end.z, dy = junction.bed - end.bed;
       let run = 0;
       const tail = new Float64Array(n);
@@ -914,19 +1009,24 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
     const moved = migrateChannel(pts, coarse.dx, height, reliefM, design.erodibility);
     roundChannelBends(moved);
     cutOffChannelFolds(pts, moved);
+    if (junctionIndex >= 0) joinMigratedMouth(moved, parent.points, junctionIndex);
     river.points = moved;
   }
   // The camera flies low along the trunk and its largest tributaries.
   const ranked = rivers.filter(r => !r.trunk && r.joins !== null).sort((a, b) => b.areaKm2 - a.areaKm2);
   for (const river of rivers) river.flown = river.trunk || ranked.indexOf(river) >= 0 && ranked.indexOf(river) < FLOWN_TRIBUTARIES;
-  const hydraulics = simulateRiverbeds(rivers, field);
-  const index = segmentIndex(rivers, halfM);
+  const lakes = yield* inlandLakeSteps(rivers, field, design, massifs, height);
+  const hydraulics = yield* riverbedSteps(rivers, field);
+  const index = yield* segmentIndex(rivers, halfM);
   yield 'index';
   const hit = {}, section = {};
   const nearest = (x, z) => {
     let best = Infinity, seg = null, tt = 0, wet = false;
     for (const sg of index.at(x, z)) {
-      const t = clamp01(((x - sg.a.x) * sg.dx + (z - sg.a.z) * sg.dz) * sg.inv);
+      const rx = x - sg.a.x, rz = z - sg.a.z;
+      const along = rx * sg.dx + rz * sg.dz;
+      const t = !sg.slope ? clamp01(along * sg.inv) : sg.slope >= 1 ? 1 : sg.slope <= -1 ? 0
+        : clamp01((along + Math.abs(rz * sg.dx - rx * sg.dz) * sg.offset) * sg.inv);
       const px = sg.a.x + t * sg.dx - x, pz = sg.a.z + t * sg.dz - z;
       const d2 = px * px + pz * pz;
       // A wide receiving channel can cover the dry shoulder of its nearer
@@ -943,8 +1043,9 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
     hit.d = Math.sqrt(best); hit.seg = seg; hit.t = tt;
     return hit;
   };
+  let vent;
   const region = {
-    version: INLAND_REGION_VERSION, design, rivers, flightCourse, coarse, hydraulics, reliefM, floorM, halfM,
+    version: INLAND_REGION_VERSION, design, rivers, lakes, flightCourse, coarse, hydraulics, reliefM, floorM, halfM,
     /** Ground and surface class at (x, z), before any measured massif. */
     sample(x, z, out = {}) {
       const base = floorM + reliefM * height(x, z);
@@ -997,6 +1098,7 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
       } else {
         out.distanceM = Infinity; out.floorHalfM = 0; out.broad = 0; out.areaKm2 = 0; out.river = -1;
       }
+      if (vent && !wet) ground = coneSurface(vent, ground, x, z);
       out.gorge = gorge;
       out.heightM = ground;
       out.bedM = out.heightM;
@@ -1040,9 +1142,11 @@ export function* inlandRegionSteps(field, baseM, { halfM = 44800, massifs = [], 
       return level;
     },
   };
+  vent = volcanicVent(region, field, massifs);
+  region.volcanoes = vent ? [vent] : [];
   let top = -Infinity;
   for (const v of rel) top = Math.max(top, v);
-  region.boundsM = [floorM - PROFILE_MARGIN_M, floorM + reliefM * top + PROFILE_MARGIN_M];
+  region.boundsM = [floorM - PROFILE_MARGIN_M, Math.max(vent?.rimM ?? -Infinity, floorM + reliefM * top) + PROFILE_MARGIN_M];
   return region;
 }
 
@@ -1056,6 +1160,9 @@ export function makeInlandRegion(field, baseM, options) {
 export function regionAnchors(region, centre = [0, 0]) {
   const [cx, cz] = centre;
   const r1 = v => Math.round(v);
+  const lakes = (region.lakes ?? []).map(l => ({ ...l, x: l.x + cx, z: l.z + cz,
+    from: [l.from[0] + cx, l.from[1] + cz], to: [l.to[0] + cx, l.to[1] + cz] }));
+  const volcanoes = (region.volcanoes ?? []).map(v => ({ ...v, x: v.x + cx, z: v.z + cz }));
   const big = region.rivers.filter(r => r.flown || r.areaKm2 >= FLOWN_AREA_KM2);
   const falls = region.rivers.flatMap(r => r.falls.map((f, i) => ({ id: `fall-${r.id}-${i}`, river: r.id,
     x: f.x + cx, z: f.z + cz, footX: f.footX + cx, footZ: f.footZ + cz,
@@ -1107,10 +1214,10 @@ export function regionAnchors(region, centre = [0, 0]) {
     for (const [i, p] of spineRiver.points.entries()) if (i % 3 === 0 || i === spineRiver.points.length - 1)
       course.push([r1(p.x + cx), r1(p.z + cz), r1(p.bed), Math.round(p.timeMs)]);
     const passes = region.design.passes.map(p => ({ x: r1(p.x + cx), z: r1(p.z + cz), timeMs: Math.round(p.timeMs) }));
-    return { version: INLAND_REGION_VERSION, rivers, confluences, falls, islands, gorges: runs('gorge', .55, 'gorge'), broadReaches: runs('broad', .45, 'broad'), passes: [],
+    return { version: INLAND_REGION_VERSION, rivers, lakes, volcanoes, confluences, falls, islands, gorges: runs('gorge', .55, 'gorge'), broadReaches: runs('broad', .45, 'broad'), passes: [],
       spine: { durationMs: region.design.spine.durationMs, course, passes } };
   }
-  return { version: INLAND_REGION_VERSION, rivers, confluences, falls, islands, gorges: runs('gorge', .55, 'gorge'),
+  return { version: INLAND_REGION_VERSION, rivers, lakes, volcanoes, confluences, falls, islands, gorges: runs('gorge', .55, 'gorge'),
     broadReaches: runs('broad', .45, 'broad'), passes: regionPasses(region, big).map(p => ({ ...p, x: r1(p.x + cx), z: r1(p.z + cz) })) };
 }
 

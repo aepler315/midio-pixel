@@ -1,17 +1,15 @@
-// The song behind 'Play a sample': buildDemoSong()'s authored score, its PCM
-// render (DemoSongRender.js) and the energy curves main.js synthesizes from
-// the same timeline.
+// Offline synthetic score for testing audio rendering and analysis.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDemoSong, expectedChoreography, DEMO_BPM, DEMO_DURATION_MS, SECTIONS } from '../src/core/DemoSong.js';
-import { renderDemoSongPcm, renderDemoSongToAudioBuffer, DEMO_SAMPLE_RATE } from '../src/audio/DemoSongRender.js';
+import { buildDemoSong, expectedChoreography, DEMO_BPM, DEMO_DURATION_MS, SECTIONS } from './fixtures/DemoSong.js';
+import { renderDemoSongPcm, renderDemoSongToAudioBuffer, DEMO_SAMPLE_RATE } from './fixtures/DemoSongRender.js';
 import { synthesizeEnergyCurves } from '../src/core/EnergyCurvesSynth.js';
 import { HypeDirector } from '../src/sim/HypeDirector.js';
 import { Lane } from '../src/core/Casting.js';
 
 const song = buildDemoSong();
 const expect = expectedChoreography(song);
-// The curves main.js builds for the sample, from the same score.
+// Derive energy from the same score.
 const energy = synthesizeEnergyCurves(song.timeline, song.durationMs);
 
 test('the score is a real song: 48 bars at 120, with every named section', () => {

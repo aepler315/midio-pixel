@@ -95,9 +95,8 @@ export function dayNight(nowMs, cycle) {
 
 /** Screen-x fraction for a body `az01` along its arc (0 = rise, 1 = set).
  *
- *  Bodies rise ahead of Midio (screen right, the direction he runs) and set
- *  behind him, so the sky's travel agrees with the world's. Both ends sit
- *  inset from the true screen edge: a body is already fading out over its
+ *  On the reference rail bodies rise on the right and set on the left.
+ *  Both ends sit inset from the edge. A body is already fading out over its
  *  last stretch of altitude (horizonFade), and letting the arc run all the
  *  way to 0/1 would push that fade off-frame, so the rise and set would
  *  happen out of sight rather than at a visible horizon. */
@@ -225,12 +224,11 @@ export function horizonFade(alt) {
   return clamp01(alt / FADE_BAND);
 }
 
-// Twilight colour: how strongly the sky burns around the sun as it nears
-// the horizon, and in what colours. Dawn runs gold and rose; dusk runs
-// red-orange and magenta.
+// Air and terrain share these stops with the sky. Copper near the horizon
+// keeps the shaded ridges distinct under the rose wash of a low sun.
 export const TWILIGHT = Object.freeze({
-  dawn: Object.freeze({ horizon: '#ff7a3a', mid: '#d4627c', top: '#34386e', glow: '#ffb24a' }),
-  dusk: Object.freeze({ horizon: '#ff4a1c', mid: '#b83e78', top: '#271f5c', glow: '#ff7a2a' }),
+  dawn: Object.freeze({ horizon: '#ec8046', mid: '#ee8a89', top: '#4b3e68', glow: '#ffc374' }),
+  dusk: Object.freeze({ horizon: '#ed7548', mid: '#df6678', top: '#382b58', glow: '#ff7b3d' }),
 });
 
 /**
@@ -241,7 +239,9 @@ export const TWILIGHT = Object.freeze({
 export function twilightAt(p01) {
   const p = ((p01 % 1) + 1) % 1;
   const { altSigned: a, xFrac } = sunScreenFrac(p);
-  const amount01 = smoothstep(-0.24, -0.02, a) * (1 - smoothstep(0.1, 0.42, a));
+  // Keep the air copper through the low-angle part of the arc. The broad
+  // shoulder gives the rose light time to travel down the mountain faces.
+  const amount01 = smoothstep(-0.28, -0.02, a) * (1 - smoothstep(0.17, 0.59, a));
   // Rising: the sun's morning half and the dark before it.
   const rising = p < SUN_SET_PHASE / 2 || p >= 0.5 + (MOON_SET_PHASE - 0.5) / 2;
   return { amount01, rising, xFrac, colors: rising ? TWILIGHT.dawn : TWILIGHT.dusk };

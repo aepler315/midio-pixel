@@ -57,7 +57,20 @@ test('the staging CLI runs through a directory alias instead of silently skippin
   await fs.mkdir(path.join(source, 'src'), { recursive: true });
   await fs.writeFile(path.join(source, 'index.html'), '<html></html>');
   await fs.writeFile(path.join(source, 'src/main.js'), 'export const present = true;');
-  await fs.symlink(fileURLToPath(new URL('../tools/', import.meta.url)), alias, process.platform === 'win32' ? 'junction' : 'dir');
-  execFileSync(process.execPath, [path.join(alias, 'stage-site.mjs'), source, output], { stdio: 'pipe', windowsHide: true });
+  const tools = fileURLToPath(new URL('../tools/', import.meta.url));
+  let entry = path.join(alias, 'stage-site.mjs');
+  try {
+    await fs.symlink(tools, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (err) {
+    if (process.platform !== 'win32' || err.code !== 'EPERM') throw err;
+    // Restricted Windows workspaces may disallow junctions. Use a case
+    // alias on the same volume and verify both spellings really resolve
+    // to the same file before exercising the CLI through the alias.
+    const canonical = path.join(tools, 'stage-site.mjs');
+    entry = path.join(tools, '..', 'ToOlS', 'stage-site.mjs');
+    assert.notEqual(entry, canonical);
+    assert.equal(await fs.realpath(entry), await fs.realpath(canonical));
+  }
+  execFileSync(process.execPath, [entry, source, output], { stdio: 'pipe', windowsHide: true });
   assert.equal(await fs.readFile(path.join(output, 'src/main.js'), 'utf8'), 'export const present = true;');
 });

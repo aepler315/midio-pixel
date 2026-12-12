@@ -322,10 +322,10 @@ export class ParticleField {
     // Discrete grains live in the simulation's continuous coordinates. Give
     // them the current terrain's cell size but place the solid footprint on
     // the output raster, so each grain can move between terrain cell centres.
-    const isWind = this.kind === 'wind';
+    const isWind = this.kind === 'wind', isRain = this.kind === 'rain';
     const fixedAlpha = isWind ? .4 : this.kind === 'sand' ? .45 : this.kind === 'snow' ? .85 : null;
     const grain = this.kind === 'snow' || this.kind === 'sand' || this.kind === 'pollen' || this.kind === 'fireflies';
-    const matrix = cellPx > 0 && (grain || isWind) ? ctx.getTransform?.() : null;
+    const matrix = cellPx > 0 && (grain || isWind || isRain) ? ctx.getTransform?.() : null;
     if (matrix) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = color; }
     const units = matrix ? Math.hypot(matrix.a, matrix.b) / cellPx : 0;
     const cellHeight = Math.max(1, Math.round(cellPx));
@@ -336,6 +336,20 @@ export class ParticleField {
       const setAlpha = (a) => { ctx.globalAlpha = inherited * (boost ? clamp01(a + boost) : a); };
       if (matrix) {
         const x = matrix.a * p.x + matrix.c * p.y + matrix.e, y = matrix.b * p.x + matrix.d * p.y + matrix.f;
+        if (isRain) {
+          if (p.state === 'splash') continue;
+          // A short trail along the particle's projected velocity. Step one
+          // cell at a time on the dominant axis, including under scenic roll.
+          const vx = matrix.a * p.vx + matrix.c * p.vy, vy = matrix.b * p.vx + matrix.d * p.vy;
+          const speed = Math.max(1, Math.abs(vx), Math.abs(vy));
+          const steps = Math.min(5, Math.max(1, Math.round(.025 * speed / cellHeight)));
+          const step = cellHeight / speed;
+          for (let j = 0; j < steps; j++) {
+            setAlpha(.36 - .24 * (j / steps));
+            ctx.fillRect(Math.floor(x - j * step * vx), Math.floor(y - j * step * vy), cellHeight, cellHeight);
+          }
+          continue;
+        }
         const cells = isWind ? Math.min(3, Math.max(1, Math.round(Math.abs(p.vx) * .05 * units)))
           : Math.min(2, Math.max(1, Math.round(p.size * units)));
         const width = Math.max(1, Math.round(cells * cellPx)), height = isWind ? cellHeight : width;

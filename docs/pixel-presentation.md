@@ -1,6 +1,10 @@
 # Display presentation
 
-Current engineering behavior is summarized in [visual-contract.md](visual-contract.md). This document retains historical Pixel/Palette/Depth sections; those modes are retired, Cinematic is the only effective Look and Uniform is the only current pixel scale.
+The [visual contract](visual-contract.md) and [wilderness guide](wilderness.md) describe the active renderer. All layers resolve on one native grid. World-space sample size tapers with distance in Free motion. Cinematic lighting, Classic motion and the five grid sizes are available independently of the old Depth and Palette controls.
+
+## Earlier presentation experiments
+
+The following notes describe previous implementations.
 
 > **November 10, 2026:** Cinematic is the only look. The Pixel and Palette
 > looks, palettes, dither and the single-stage live path were removed; saved

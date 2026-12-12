@@ -78,6 +78,19 @@ test('flat ground and empty terrain are finite and bounded', () => {
   assert.ok(sampleMistFlow(buildMistFlow(terrain(() => 1200)), ...point(2000, 0)).valley01 > .5, 'flat low terrain can hold mist');
 });
 
+test('a narrow inland channel between atlas rows anchors the bank at the bed', async () => {
+  const data = terrain((x, z) => 1000 + (x - grid.originM[0]) * .035 + .45 * Math.abs(z - point(0, 0)[1]));
+  const course = Array.from({ length: 80 }, (_, i) => [...point(i * 50, 0), 1000 + i * 50 * .035]);
+  const options = { maxSamples: 16 }, mid = point(3200, 0), bedM = data.groundAt(...mid);
+  const coarse = buildMistFlow(data, options);
+  assert.ok(sampleMistFlow(coarse, ...mid).groundM > bedM + 50, 'both atlas rows sample high banks');
+  data.manifest = { hydrology: { region: { rivers: [{ course }] } } };
+  const seated = buildMistFlow(data, options);
+  assert.ok(Math.abs(sampleMistFlow(seated, ...mid).groundM - bedM) < 5);
+  assert.deepEqual(sampleMistFlow(coarse, ...point(3200, 1200)), sampleMistFlow(seated, ...point(3200, 1200)));
+  assert.deepEqual(await buildMistFlowAsync(data, options), seated);
+});
+
 test('packed fields bilinearly decode at sample centres and halfway between them', () => {
   const field = { width: 2, height: 2, originM: [10, 30], extentM: [100, 200], heightRange: [500, 1010], distanceM: 5100,
     texture: Uint8Array.from([0, 255, 0, 255, 100, 153, 50, 255, 200, 51, 150, 255, 255, 0, 255, 0]) };

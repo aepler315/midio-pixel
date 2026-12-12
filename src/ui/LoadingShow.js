@@ -1,18 +1,5 @@
-// The load screen's entertainment while a song is separated and analyzed: a
-// star glyph with three orbiters and a progress bar. Given a timeline it
-// also loops a hyper-simplified rendition of THIS song's percussion — its
-// kicks distilled to thumps on the pulse with the in-between hits demoted to
-// soft hats — and the star flinches on every thump. Audio for those hits
-// used to voice into the master bus and leak oscillator clicks into the song
-// (scheduled Web Audio nodes survive stop()). The pulse is visual-only now.
-// buildPercussionPattern is pure and unit-tested; the LoadingShow class owns
-// scheduling and the canvas.
+// The analyser paints a silent, low-resolution mountain profile.
 import { Role } from '../core/NoteEvent.js';
-import { hexagramMesh, BABY_STAR_MESH } from '../render/meshes.js';
-
-// The show's central star: a plain hexagram (formerly a character's sigil).
-const SHOW_STAR_MESH = hexagramMesh(8.5);
-import { computeRestLengths, drawMeshPart } from '../render/MeshDrawer.js';
 import { kickEnv } from '../world/MountainChoreo.js';
 
 export const PATTERN_SPAN_MS = 8000;
@@ -58,14 +45,12 @@ export class LoadingShow {
     this._raf = 0;
     this._session = 0;
     this._active = false;
-    this._meshRest = computeRestLengths(SHOW_STAR_MESH);
-    this._babyRest = computeRestLengths(BABY_STAR_MESH);
   }
 
   get active() { return this._active; }
 
   /** Begin the show. `timelineData` is optional -- pass null for a
-   *  visual-only run (star glyph + orbiters + bar, no percussion loop),
+   *  visual-only run (ridge + progress bar, no percussion loop),
    *  the mode used before a timeline exists yet (e.g. while an audio file
    *  is still being separated/analyzed). Returns a session token for
    *  stop(). */
@@ -74,7 +59,6 @@ export class LoadingShow {
     const session = ++this._session;
     const ctx = this.ae.ctx;
     this._thumps = []; // scheduled thump ctx-times, for the visual flinch
-    this._hue = 200 + ((timelineData?.timeline?.length || 0) % 120);
     this._active = true;
 
     if (timelineData) {
@@ -143,18 +127,16 @@ export class LoadingShow {
     let last = -Infinity;
     for (const t of this._thumps || []) if (t <= nowSec && t > last) last = t;
     const env = kickEnv((nowSec - last) * 1000);
-    const cx = c.width / 2, cy = c.height / 2 + 6;
-    const pulse = 1 + 0.55 * env;
-    drawMeshPart(ctx2d, SHOW_STAR_MESH, this._meshRest, {
-      tx: cx, ty: cy, rot: nowSec * 0.5, scaleX: 4.4 * pulse, scaleY: 4.4 * pulse,
-    }, this._hue, { satBase: 55, lightBase: 70, widthBase: 1.8 });
-    // Three small stars circle the central one.
-    for (let i = 0; i < 3; i++) {
-      const a = nowSec * (0.7 + 0.12 * i) + (i * Math.PI * 2) / 3;
-      drawMeshPart(ctx2d, BABY_STAR_MESH, this._babyRest, {
-        tx: cx + Math.cos(a) * (64 + 7 * i), ty: cy + Math.sin(a) * (34 + 5 * i),
-        rot: -nowSec * (1 + 0.3 * i), scaleX: 1.6 + 0.4 * env, scaleY: 1.6 + 0.4 * env,
-      }, (this._hue + 24 * (i - 1) + 360) % 360, { satBase: 50, lightBase: 74, alpha: 0.9, widthBase: 1.1 });
+    const x0 = Math.floor(c.width * ((nowSec / 3) % 1));
+    for (let x = 0; x < c.width; x++) {
+      const u = x / c.width;
+      const relief = Math.max(0, 0.34 - Math.abs(u - 0.25), 0.73 - 1.7 * Math.abs(u - 0.55), 0.52 - 1.4 * Math.abs(u - 0.75))
+        + Math.sin(u * 83) * 0.032 + Math.sin(u * 37) * 0.05;
+      const y = Math.round((0.96 - relief) * c.height);
+      ctx2d.fillStyle = '#25374c';
+      ctx2d.fillRect(x, y, 1, c.height - y);
+      ctx2d.fillStyle = Math.abs(x - x0) < 7 + env * 8 ? '#ffe0aa' : '#80cdbf';
+      ctx2d.fillRect(x, y, 1, 1);
     }
   }
 }

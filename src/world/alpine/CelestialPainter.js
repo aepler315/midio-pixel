@@ -1,4 +1,4 @@
-// The sun and the moon on the smooth, output-resolution Range sky.
+// The sun and the moon on the native Range pixel grid.
 //
 // Per frame the sun costs three gradient fills over bounded rects and the
 // moon one gradient (only at night) plus one drawImage. The moon's lit face
@@ -112,12 +112,12 @@ function bakeFace(size) {
     edge: new Uint8ClampedArray(n), image: null };
   for (let y = 0, i = 0; y < size; y++) for (let x = 0; x < size; x++, i++) {
     const nx = (x + .5) / half - 1, ny = (y + .5) / half - 1, r2 = nx * nx + ny * ny;
-    if (r2 >= 1.02) continue;
+    if (r2 > 1) continue;
     face.albedo[i] = albedoAt(nx, ny);
     face.nz[i] = Math.sqrt(Math.max(0, 1 - r2));
     // A little relief roughens the terminator the way real topography does.
     face.relief[i] = (noise(nx * 22, ny * 22, 9) - .5) * .07;
-    face.edge[i] = clamp((1 - Math.sqrt(r2)) * half + .5) * 255; // 1-texel anti-aliased limb
+    face.edge[i] = 255;
   }
   return face;
 }
@@ -127,7 +127,7 @@ const GLARE = [255, 246, 228], BLOOM = [255, 252, 240], DAY_SUN = [255, 243, 223
 // The cinematic look's quieter solar halo: its strength and its reach.
 const QUIET_GLARE = .55, QUIET_GLARE_EXTENT = .65;
 // The white-hot heart of a setting sun.
-const SUNSET_HOT = [255, 236, 190];
+const SUNSET_HOT = [255, 255, 218];
 // Light through cloud: the sun a warm white that lights the deck broadly
 // (what tells it from a hazy moon in a storm-dark sky), the moon a grey-blue.
 const VEILED_SUN = [255, 247, 226], VEILED_MOON = [196, 204, 220];
@@ -219,6 +219,11 @@ export class CelestialPainter {
     // twilight around it (all tint, it was a flat orange plate no brighter
     // than the glow behind it).
     const centre = mixInto(this._centre, WHITE, mixInto(this._hot, core, SUNSET_HOT, .65 * low), low ** .7);
+    // A saturated sunset tint otherwise makes the outermost pixel darker
+    // than the air, turning a ten-pixel disc into an orange ring.
+    const copper = low * clamp((tint[0] - tint[2]) / 100);
+    mixInto(core, core, centre, .91 * copper);
+    mixInto(limb, limb, centre, .82 * copper);
     const glare = mixInto(this._glare, GLARE, tint, .25 + .75 * low);
     const bloom = mixInto(this._bloom, BLOOM, core, low);
     // Sinking through its horizon band the disc dims a little as a setting
@@ -242,10 +247,24 @@ export class CelestialPainter {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = sunDiscAlpha(vis) * clear;
     ctx.save();
-    ctx.translate(x, y); ctx.scale(1, flattening(alt));
-    g = ctx.createRadialGradient(0, 0, 0, 0, 0, radius); // limb darkening, warmer at the edge
-    g.addColorStop(0, rgba(centre, 1)); g.addColorStop(.75, rgba(core, 1)); g.addColorStop(1, rgba(limb, 1));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, radius, 0, TAU); ctx.fill();
+    // Project once, then construct a symmetric mask in whole native rows.
+    // A fractionally positioned antialiased arc flickers as a tiny sun moves.
+    const m = ctx.setTransform && ctx.getTransform?.();
+    const rx = Math.max(1, Math.round(radius * (m ? Math.hypot(m.a, m.b) : 1)));
+    const ry = Math.max(1, Math.round(rx * flattening(alt)));
+    const cx = Math.round(m ? m.a * x + m.c * y + m.e : x);
+    const cy = Math.round(m ? m.b * x + m.d * y + m.f : y);
+    if (m) ctx.setTransform(1, 0, 0, 1, 0, 0);
+    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+    g.addColorStop(0, rgba(centre, 1)); g.addColorStop(.62, rgba(centre, 1));
+    g.addColorStop(.62, rgba(core, 1)); g.addColorStop(.89, rgba(core, 1));
+    g.addColorStop(.89, rgba(limb, 1)); g.addColorStop(1, rgba(limb, 1));
+    ctx.fillStyle = g; ctx.beginPath();
+    for (let row = -ry; row < ry; row++) {
+      const span = Math.round(rx * Math.sqrt(1 - ((row + .5) / ry) ** 2));
+      ctx.rect(cx - span, cy + row, 2 * span, 1);
+    }
+    ctx.fill();
     ctx.restore();
     // A tight bloom AFTER the disc softens its limb the way glare does. It
     // falls from the centre outward with no step at the limb (one starting
@@ -330,7 +349,7 @@ export class CelestialPainter {
     // Sticky power-of-two size: the water mirror draws the same sky smaller
     // in the same frame and reuses this texture instead of rebaking.
     const cap = outputScale > 2.4 ? 256 : 128;
-    const want = Math.min(cap, Math.max(64, 2 ** Math.ceil(Math.log2(Math.max(1, 2 * r * outputScale)))));
+    const want = Math.min(cap, Math.max(32, 2 ** Math.ceil(Math.log2(Math.max(1, 2 * r * outputScale)))));
     this.moonSize = Math.max(this.moonSize, want);
     const texture = this._litMoon(this.moonSize, f, angle, low, night);
     ctx.save();
@@ -351,6 +370,7 @@ export class CelestialPainter {
     }
     ctx.globalAlpha = strength;
     ctx.translate(x, y); ctx.scale(1, flattening(alt));
+    ctx.imageSmoothingEnabled = false;
     if (texture) ctx.drawImage(texture, -r, -r, r * 2, r * 2);
     else {
       // Storage refused: a correctly phased silver silhouette, still
@@ -395,7 +415,7 @@ export class CelestialPainter {
         const nx = (x + .5) / half - 1, mu = nz[i];
         const mu0 = nx * sx + ny * sy + mu * sz + relief[i];
         const ls = mu0 > 0 ? Math.min(1, (2 * mu0 / (mu0 + mu + 1e-4)) ** .45) : 0;
-        const L = albedo[i] * (ls * lit + earthshine);
+        const L = Math.round(Math.min(1, albedo[i] * ls * lit) * 16) / 16 + albedo[i] * earthshine;
         // Screened, a dark texel adds nothing; it is also transparent, so the
         // unlit side is truly empty wherever the sky is composited later.
         px[o] = tr * L; px[o + 1] = tg * L; px[o + 2] = tb * L; px[o + 3] = alpha * clamp(L / .04);

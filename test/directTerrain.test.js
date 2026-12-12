@@ -119,9 +119,9 @@ test('free terrain carries fractional translation and roll through the final lay
   renderer.dispose();
 });
 
-test('direct terrain preview is on by default and can be turned off by URL', async () => {
-  const { directTerrainExperiment } = await import('../src/render/DirectTerrainExperiment.js');
-  assert.equal(directTerrainExperiment(''), true);
-  assert.equal(directTerrainExperiment('?directTerrain=1'), true);
-  assert.equal(directTerrainExperiment('?directTerrain=0'), false);
+test('the player ignores old terrain-only preferences and URLs', async () => {
+  const { resolveSettings } = await import('../src/config/settingsRegistry.js');
+  const { entries, retired } = resolveSettings({ search: '?directTerrain=1' });
+  assert.equal(entries.directTerrain, undefined);
+  assert.equal(retired[0].param, 'directTerrain');
 });

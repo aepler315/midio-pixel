@@ -2383,12 +2383,10 @@ export class BiomeManager {
     const suppressTarget = activeProfile.particles.kind === weatherKind ? 0 : 1;
     this._weatherSuppress += (1 - Math.exp(-dtSec / 1.0)) * (suppressTarget - this._weatherSuppress);
     this._activeWeatherIntensity = this.weatherState.intensity * this._weatherSuppress;
-    // Rain (and any other ground-colliding particle) lands on the real
-    // terrain, not a hardcoded screen-fraction shelf. Screen x -> world x
-    // via the same origin Midio is drawn at, so a drop over a valley
-    // actually falls into it.
+    // The native Range has actual near geometry that occludes the weather.
+    // Let drops pass through the bottom instead of hitting the 2D ground.
     const originX = Number.isFinite(this.midioX) ? this.midioX : this.w * 0.5;
-    const groundYAt = this.groundField
+    const groundYAt = this.nativeSky && this.world?.kind === 'alpine' ? () => this.h + 20 : this.groundField
       ? (sx) => this.groundField.heightAt(worldX + (sx - originX))
       : null;
 
@@ -2659,7 +2657,7 @@ export class BiomeManager {
       && this._prepareHighResolutionSky(ctx, canvas, A, B, t, dn.night);
     // Legacy worlds share the same full-resolution sky boundary. Their
     // scenery still paints into the native terrain grid over this layer.
-    const separateLegacySky = !!this.highResolutionSky && this.world?.kind !== 'alpine' && !!ctx.getTransform?.();
+    const separateLegacySky = !this.nativeSky && !!this.highResolutionSky && this.world?.kind !== 'alpine' && !!ctx.getTransform?.();
     const separateSky = separateRangeSky || separateLegacySky;
     const legacyPasses = !v2 || v2Arriving;
     const skyA = styleDials(this.visualStyle).skyWireAlpha ?? 1;
@@ -2831,7 +2829,11 @@ export class BiomeManager {
       this._drawLegacyWaterBackground(ctx, canvas, { worldX, A, B, t, phenomenaFull, night: dn.night });
     }
     };
-    if (separateRangeSky && this.directFullResolution) this.drawHighResolutionSky(ctx, canvas);
+    if (separateRangeSky && (this.directFullResolution || this.nativeSky)) {
+      // Keep the projected sky in the same overscanned native frame as the
+      // mountains. It also becomes the reflection source before the mid pass.
+      if (!this.drawHighResolutionSky(ctx, canvas)) drawLegacySky(ctx);
+    }
     if (!separateSky) drawLegacySky(ctx);
     else if (separateLegacySky && scenicMatrix) {
       this.rangeSkyLayer = {
@@ -3100,7 +3102,8 @@ export class BiomeManager {
     // opening gain. The geographic seam stays on the ridges.
     ctx.save();
     ctx.globalAlpha = this._rangeSky?.decorativeAlpha ?? 1;
-    const cellPx = this.directFullResolution && this.freePixelMotion !== false ? this.freePixelCellPx : 0;
+    const cellPx = this.nativeSky && this._rangeSky ? 1
+      : this.directFullResolution && this.freePixelMotion !== false ? this.freePixelCellPx : 0;
     drawParticleBlend(this, frame, 1, particleLights, cellPx);
     ctx.restore();
     // Music-reactive weather, same mid-depth as the ambient field above --

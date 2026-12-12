@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aimTurn, pathPoseAt } from '../src/world/terrain/ShotPath.js';
 import { projectPoint, scenePoseAt } from '../src/world/terrain/SceneTravel.js';
-import { compileInlandFlight, inlandFlightPose } from '../src/world/alpine/InlandFlight.js';
+import { compileInlandFlight, inlandFlightPose, prepareInlandFlight } from '../src/world/alpine/InlandFlight.js';
 import { DEFORM_PAD_M } from '../src/world/alpine/RangeCamera.js';
 import { RangeScene } from '../src/world/alpine/RangeScene.js';
 
@@ -50,6 +50,55 @@ const view = {
 };
 const timing = { guides: [{ progress01: .24, timeMs: 50000 }, { progress01: .51, timeMs: 95000 }, { progress01: .76, timeMs: 140000 }], travelMs: 175000 };
 const options = { heightAt: groundAt };
+
+test('a preflight surveys visible encounters ahead and returns to the river between them', async () => {
+  const heightAt = () => 2200;
+  const course = Array.from({ length: 121 }, (_, i) => [0, (i - 60) * 200, 2200, i * 1000]);
+  const terrain = { groundAt: heightAt, manifest: { ...data.manifest, hydrology: { region: {
+    rivers: [], spine: { course, passes: [{ timeMs: 60000 }] },
+    lakes: [{ id: 'water', x: -380, z: -6500, waterM: 2200 }, { id: 'behind', x: 900, z: -16000, waterM: 2200 }],
+    volcanoes: [{ id: 'cone', x: 2600, z: 13000, rimM: 3150 }],
+  } } } };
+  const flight = await prepareInlandFlight(terrain, view);
+  assert.strictEqual(compileInlandFlight(terrain, view), flight);
+  assert.deepEqual(compileInlandFlight({ ...terrain }, view), flight, 'cold and sliced compilation agree');
+  assert.deepEqual(flight.encounters.map(e => e.kind), ['lake', 'panorama', 'volcano', 'panorama']);
+  for (const travelMs of [121960, 245000]) {
+    const at = timeMs => inlandFlightPose(scenePoseAt(view), flight,
+      { gain: 1, timeMs, travelMs, progress01: timeMs / travelMs }, { heightAt }).songprintOrbit.travelM;
+    assert.ok(at(travelMs) - at(travelMs - 500) > 25, 'the last partial audio window keeps moving');
+    assert.ok(Math.abs(at(travelMs) - flight.path.lengthM) < .1);
+  }
+  const read = timeMs => inlandFlightPose(scenePoseAt(view), flight, { gain: 1, timeMs, progress01: timeMs / 120000 }, { heightAt });
+  for (const shot of flight.encounters) {
+    const frame = read(shot.timeMs);
+    assert.equal(frame.songprintOrbit.mode, shot.kind);
+    if (shot.kind === 'panorama') assert.ok(frame.eyeM[1] - 2200 > 320);
+    else {
+      const screen = projectPoint(frame, 16 / 9, shot.point);
+      assert.ok(screen.depth > 0 && Math.abs(screen.x) < .4 && Math.abs(screen.y) < .5, shot.id);
+    }
+    assert.ok(read(shot.timeMs - 14500).eyeM[1] - 2200 < 145);
+    assert.deepEqual(read(shot.timeMs), frame);
+  }
+});
+
+test('nearby lyric cues on opposite banks do not cause a whip pan', () => {
+  const heightAt = () => 2200;
+  const course = Array.from({ length: 61 }, (_, i) => [0, (i - 30) * 150, 2200, i * 1000]);
+  const terrain = { groundAt: heightAt, manifest: { ...data.manifest,
+    hydrology: { region: { rivers: [], spine: { course, passes: [] } } },
+    landmarks: [-5500, 5500].map(x => ({ localM: [x, 0], demGroundM: 3200 })) } };
+  const scene = { ...view, songRange: { plan: { inland: {}, slots: [{ timeMs: 29500 }, { timeMs: 30500 }] } } };
+  const flight = compileInlandFlight(terrain, scene);
+  const read = timeMs => inlandFlightPose(scenePoseAt(view), flight, { gain: 1, timeMs, progress01: timeMs / 60000 }, { heightAt });
+  let last = read(28000);
+  for (let t = 28050; t <= 32000; t += 50) {
+    const next = read(t);
+    assert.ok(aimTurn(last.eyeM, last.targetM, next.eyeM, next.targetM) * 3600 / Math.PI < 26);
+    last = next;
+  }
+});
 
 test('an intervening ridge leads the timed flight to a visible shoulder and back to the valley', () => {
   const surface = (x, z) => 2000 + 900 * Math.exp(-(((x - 7500) / 850) ** 2 + (z / 1200) ** 2))

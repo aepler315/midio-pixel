@@ -1,3 +1,4 @@
+import { residencyBudgetFor } from '../render/GraphicsResidency.js';
 // The page's settings store: the effective value of every definition in
 // settingsRegistry.js, why it was chosen, and which changes are still
 // waiting for their lifecycle boundary. One instance per page, created on
@@ -135,7 +136,9 @@ export class SettingsStore {
   }
 
   resetAll({ includeDeveloper = true } = {}) {
-    const eligible = SETTINGS.filter(def => def.ui && (includeDeveloper || !['developer', 'experimental'].includes(def.tier)));
+    // Saved preferences remain resettable even if their editor has retired.
+    const eligible = SETTINGS.filter(def => (def.ui || def.persist === 'saved')
+      && (includeDeveloper || !['developer', 'experimental'].includes(def.tier)));
     // Preflight the whole reset before any mutation. Include default-valued
     // definitions because resetting a coupled setting can change them too.
     for (const def of eligible) {
@@ -243,6 +246,7 @@ let instance = null;
 export function appSettings() {
   return instance ??= new SettingsStore({
     search: globalThis.location?.search || '', storage: pageStorage(), history: pageHistory(),
+    env: { mobile: residencyBudgetFor().name === 'mobile' },
   });
 }
 

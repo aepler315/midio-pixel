@@ -6,6 +6,7 @@ import {
 } from '../src/world/alpine/CloudSea.js';
 import { SCENE_FRAG } from '../src/world/alpine/TerrainMaterial.js';
 import { TREE_COMMON, createForest } from '../src/world/alpine/ForestGL.js';
+import { compileLandscapeScore } from '../src/world/alpine/LandscapeScore.js';
 
 // A song as song-relative energy over time (ms -> 0..1).
 const curves = (fn) => ({ globalEnergyNorm: fn });
@@ -88,6 +89,41 @@ test('the opening belongs to the arrival, not the cloud', () => {
   const r = compileCloudSea({ energyCurves: curves((t) => (t < 30000 ? 0.1 : 0.7)), durationMs: 120000 });
   assert.equal(r.at(SEA_OPENING_MS - 100), 0);
   assert.ok(r.at(SEA_OPENING_MS + SEA_RISE_MS + 500) > 0.99);
+});
+
+test('recurring short rests in a compact song gather a single softer inversion', () => {
+  const cues = onsets => compileCloudSea({ durationMs: 40000,
+    energyCurves: curves(t => onsets.some(ms => t >= ms && t < ms + 3000) ? .4 : .5) });
+  const repeated = cues([15000, 27000]), isolated = cues([15000]);
+  assert.ok(repeated.at(24000) > .65 && repeated.at(24000) < .8);
+  assert.equal(repeated.at(8000), 0);
+  assert.equal(repeated.at(37000), 0);
+  for (let t = 100; t <= 40000; t += 100) {
+    assert.equal(isolated.at(t), 0);
+    assert.ok(Math.abs(repeated.at(t) - repeated.at(t - 100)) < .012);
+  }
+});
+
+test('residual moisture lingers after a squall without flashing or defeating an override', () => {
+  const wet = { wet01: 1, amount: 0 };
+  const mist = cloudSeaAt({}, 45000, wet);
+  assert.ok(mist > 0 && mist < 1);
+  assert.equal(cloudSeaAt({}, 45000, { ...wet, flash: 1 }), mist);
+  assert.equal(cloudSeaAt({}, 45000, { ...wet, amount: 1 }), 0);
+  assert.equal(cloudSeaAt({}, 45000, { ...wet, wet01: 0 }), 0);
+  assert.equal(cloudSeaAt({ terrainPreview: true }, 45000, wet), 0);
+  assert.equal(cloudSeaAt({ cloudSeaOverride: 0 }, 45000, wet), 0);
+  assert.equal(cloudSeaAt({}, 45000, wet, .8), .8);
+});
+
+test('late full analysis keeps heard cloud formation and joins the future curve gradually', () => {
+  const previous = compileLandscapeScore({ durationMs: 160000, energyCurves: curves(() => .5) });
+  const next = compileLandscapeScore({ durationMs: 160000, energyCurves: curves(breakdown), previous, committedThroughMs: 90000 });
+  assert.equal(next.cloudSeaAt(90000), 0);
+  assert.ok(next.cloudSeaAt(100000) > .4 && next.cloudSeaAt(100000) < .8);
+  assert.equal(next.cloudSeaAt(109000), 1);
+  assert.equal(next.cloudSeaAt(86000), 0);
+  assert.ok(next.cloudSeaAt(90050) < .001);
 });
 
 test('the cloud sea is a pure function of heard time (seek either way)', () => {

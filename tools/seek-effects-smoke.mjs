@@ -1,6 +1,7 @@
 // Real transport seek lifecycle, with future state deliberately injected.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { loadPlaybackFixture } from './lib/playback-fixture.mjs';
 import { withLegacyRange } from './lib/allWorlds.mjs';
 const browser = await chromium.launch({ headless: true,
   ...(process.env.PLAYWRIGHT_CHROMIUM_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH } : {}),
@@ -11,8 +12,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   // A transport test, not a scenery test: pin the painted Range (see withLegacyRange).
   await page.goto(withLegacyRange(process.argv[2] || 'http://127.0.0.1:8080'));
-  // The sample starts straight in Landscape once it is analysed.
-  await page.locator('#demoBtn').click();
+  await loadPlaybackFixture(page);
   await page.waitForFunction(() => window.__SMW?.sim?.timeMs > 750, null, { timeout: 120000 });
   const results = await page.evaluate(() => {
     const count = c => [...c.listeners.values()].reduce((n, s) => n + s.size, 0) + c.aheadRegs.length + c.barListeners.size;

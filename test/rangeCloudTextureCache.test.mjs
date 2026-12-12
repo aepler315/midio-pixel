@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
-import { RangeSkyRenderer } from '../src/world/alpine/RangeSkyRenderer.js';
+import { RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT } from '../src/world/alpine/RangeSkyRenderer.js';
 import { buildCloudTexture } from '../src/world/alpine/RangeCloudTexture.js';
 
 const owner = 'range-cloud-pixels';
@@ -25,7 +25,7 @@ test('renderer rebuild reuses density pixels while releasing its own canvas stor
   assert.ok(density, 'the deterministic density survives the opening renderer');
   assert.equal(density.generation, 0);
   assert.equal(density.evictable, true);
-  assert.equal(density.bytes, 192 * 128 * 4);
+  assert.equal(density.bytes, CLOUD_WIDTH * CLOUD_HEIGHT * 4);
   assert.notEqual(first.pixels, density.resource, 'the destination owns a copy');
   first.pixels.fill(0);
   opening.dispose();

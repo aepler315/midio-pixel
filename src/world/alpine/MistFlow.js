@@ -40,7 +40,40 @@ function hierarchyOptions(lattice) {
   return { channelAreaM2: Math.max(CHANNEL_AREA_M2, 32 * lattice.cellXM * lattice.cellZM) };
 }
 
-function* fieldSteps(lattice, hierarchy) {
+// On the largest inland stages a single atlas cell spans nearly a kilometre.
+// Bilinear sampling across a narrow carved channel reads the two banks
+// instead of the bed. Accumulate the local excess at the original channel
+// samples and distribute it back to the same four texels. This only adjusts
+// the fog floor, never the drainage graph, catchment mask or terrain itself.
+function* seatChannelFog(lattice, affinity, rivers) {
+  const { width, height, heights, originM, cellXM, cellZM } = lattice;
+  const excess = new Float32Array(heights.length), weights = new Float32Array(heights.length);
+  let n = 0;
+  for (const river of rivers) for (const [x, z, bed] of river.course || []) {
+    if ((++n & 255) === 0) yield;
+    const u = (x - originM[0]) / cellXM, v = (z - originM[1]) / cellZM;
+    if (!(u >= 0 && u < width - 1 && v >= 0 && v < height - 1 && Number.isFinite(bed))) continue;
+    const i = Math.floor(v) * width + Math.floor(u);
+    const dx = u - Math.floor(u), dz = v - Math.floor(v);
+    const a = heights[i] * (1 - dx) + heights[i + 1] * dx;
+    const b = heights[i + width] * (1 - dx) + heights[i + width + 1] * dx;
+    const bias = Math.min(105, Math.max(0, a * (1 - dz) + b * dz - bed));
+    if (!Number.isFinite(bias)) continue;
+    for (let k = 0; k < 4; k++) {
+      const j = i + (k & 1) + (k >> 1) * width;
+      const w = (k & 1 ? dx : 1 - dx) * (k & 2 ? dz : 1 - dz);
+      excess[j] += w * bias;
+      weights[j] += w;
+    }
+  }
+  for (let i = 0; i < heights.length; i++) {
+    // Taper weak evidence and leave the ridges untouched.
+    heights[i] -= smooth(.25, .8, affinity[i]) * excess[i] / Math.max(.3, weights[i]);
+    if ((i & 1023) === 1023) yield;
+  }
+}
+
+function* fieldSteps(lattice, hierarchy, rivers) {
   const { width, height, heights, originM, extentM } = lattice;
   const N = width * height, { down, hand, distM, drainOrder } = hierarchy.fields;
   let min = Infinity, max = -Infinity;
@@ -139,6 +172,7 @@ function* fieldSteps(lattice, hierarchy) {
     }
     affinity = filtered;
   }
+  if (rivers?.length) yield* seatChannelFog(lattice, affinity, rivers);
   const texture = new Uint8Array(N * 4);
   for (let i = 0; i < N; i++) {
     const o = i * 4, valid = Number.isFinite(heights[i]);
@@ -155,7 +189,7 @@ function* fieldSteps(lattice, hierarchy) {
 export function buildMistFlow(data, options = {}) {
   const lattice = finishPreparation(latticeSteps(data, options));
   const hierarchy = buildTerrainHierarchy(lattice, hierarchyOptions(lattice));
-  return finishPreparation(fieldSteps(lattice, hierarchy));
+  return finishPreparation(fieldSteps(lattice, hierarchy, data.manifest?.hydrology?.region?.rivers));
 }
 
 /** The live path yields between bounded rows/packing blocks and inside the
@@ -163,7 +197,7 @@ export function buildMistFlow(data, options = {}) {
 export async function buildMistFlowAsync(data, options = {}) {
   const lattice = await prepareInSlices(latticeSteps(data, options), options);
   const hierarchy = await buildTerrainHierarchyAsync(lattice, { ...hierarchyOptions(lattice), ...options });
-  return prepareInSlices(fieldSteps(lattice, hierarchy), options);
+  return prepareInSlices(fieldSteps(lattice, hierarchy, data.manifest?.hydrology?.region?.rivers), options);
 }
 
 const outside = () => ({ groundM: 0, valley01: 0, upstreamM: 0, valid01: 0 });

@@ -136,3 +136,11 @@ test('overlapping finite banks paint from far to near with stable depth diagnost
     }
   }
 });
+
+test('banks grazing the eye plane cannot project a false canopy from outside the frustum', () => {
+  const camera = descriptor({ eyeM: [0, 2400, 0], targetM: [0, 3100, -32000], fovYDeg: 40, aspect: 16 / 9 });
+  const visible = banks(camera, { timeSec: 70.3, width: 640, height: 360 });
+  assert.ok(visible.length > 0);
+  assert.ok(visible.every(bank => bank.w < 640 * 4), 'no unbounded perspective stretching');
+  assert.ok(!visible.some(bank => ['fair:1:-1', 'fair:3:-1'].includes(bank.id)));
+});

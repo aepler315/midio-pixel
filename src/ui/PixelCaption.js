@@ -26,7 +26,7 @@ function wrap(text, maxChars) {
 /** Layout in native grid space. All required names/credits survive pagination. */
 export function layoutPixelCaption(caption, { grid = pixelGrid(), localMs = 0 } = {}) {
   if (!caption) return null;
-  const unit = pixelUnit(grid), padding = 6 * unit;
+  const unit = Math.round(pixelUnit(grid)), padding = 6 * unit;
   const maxWidth = grid.width - padding * 2;
   const maxChars = Math.floor((maxWidth / unit + 1) / PIXEL_ADVANCE);
   const required = [...(caption.rows || []).filter(row => row.name).map(row => [row.label, row.name].filter(Boolean).join(': ')), caption.credit].filter(Boolean);
@@ -48,16 +48,22 @@ export function layoutPixelCaption(caption, { grid = pixelGrid(), localMs = 0 } 
   return { lines, pageIndex, pageCount, bounds, accessibleText: captionAccessibleText(caption) };
 }
 /** Called after effects, on the captured composition, before quantization. */
-export function drawPixelCaption(ctx, captions, songMs, { grid = pixelGrid() } = {}) {
+export function drawPixelCaption(ctx, captions, songMs, { grid = pixelGrid(), compact = false } = {}) {
   const up = captionAt(captions, songMs);
   if (!up) return null;
   const alpha = captionAlpha(up.localMs);
   if (!(alpha > 0)) return null;
-  const layout = layoutPixelCaption(up.caption, { grid, localMs: up.localMs });
+  // On the moving landscape keep a single place name. The complete,
+  // selectable provenance and elevation credits live in the details panel.
+  const caption = up.caption;
+  const place = caption.rows?.at(-1)?.name || caption.biome?.title;
+  const display = compact && place ? { rows: [{ name: place }] } : caption;
+  const layout = layoutPixelCaption(display, { grid, localMs: up.localMs });
   if (!layout) return null;
-  const unit = pixelUnit(grid);
+  const unit = Math.round(pixelUnit(grid));
   ctx.save();
-  ctx.globalAlpha = alpha * .72;
+  const plate = alpha * (compact ? .44 : .72);
+  ctx.globalAlpha = plate;
   ctx.fillStyle = '#000000';
   const b = layout.bounds;
   ctx.fillRect(b.x, b.y, b.width, b.height);
@@ -67,7 +73,7 @@ export function drawPixelCaption(ctx, captions, songMs, { grid = pixelGrid() } =
   ctx.restore();
   // `plate`: the box's opacity, for layers composited over the frame later
   // (the Landscape cast) to show through it as they would beneath it.
-  return { ...layout, plate: alpha * .72 };
+  return { ...layout, plate, accessibleText: captionAccessibleText(caption) };
 }
 const detailsCaptions = new WeakMap();
 export function setCaptionDetails(element, caption) {

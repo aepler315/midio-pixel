@@ -58,10 +58,8 @@ test('uniform pixel scenes retain their native grid and exports retain exact req
   assert.deepEqual(size({ hybrid: true, exportSize: { w: 3840, h: 2160 } }), { w: 3840, h: 2160 });
 });
 
-// The single-stage pipeline (and with it ?rangePipeline= and native-stage
-// output sizing) went with the Pixel and Palette looks: Cinematic always
-// composites through the hybrid pipeline.
-test('every presentation composites through the hybrid pipeline, whatever the URL asks', async () => {
+// The old terrain-only setting cannot enable a separate output overlay.
+test('all Landscape playback and captures use the complete native grid', async () => {
   assert.equal((await import('../src/render/RenderOutputSize.js')).resolveRangePipeline, undefined);
   const begin = main.indexOf('function effectivePresentation()');
   const code = main.slice(begin, main.indexOf('\n}\n', begin) + 3);
@@ -69,11 +67,11 @@ test('every presentation composites through the hybrid pipeline, whatever the UR
     directTerrainExperiment: () => false, voxelRangePilot: null, location: { search: '?rangePipeline=single' }, experience: 'landscape',
     lastTimelineData: null, bulkExportSize: null, document: {}, isFullscreen: () => false });
   vm.runInContext(code, context);
-  assert.equal(context.effectivePresentation().rangePipeline, 'hybrid');
+  assert.equal(context.effectivePresentation().rangePipeline, 'native');
   context.location.search = '?rangePipeline=native';
-  assert.equal(context.effectivePresentation().rangePipeline, 'hybrid');
+  assert.equal(context.effectivePresentation().rangePipeline, 'native');
   context.bulkExportSize = { w: 3840, h: 2160 };
-  assert.equal(context.effectivePresentation().rangePipeline, 'hybrid');
+  assert.equal(context.effectivePresentation().rangePipeline, 'native');
   context.lastTimelineData = { songVisualization: 'songprint2d' };
   assert.equal(context.effectivePresentation().pixelated, false);
 });

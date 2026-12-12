@@ -33,10 +33,6 @@ const listenerZoom = () => page.evaluate(async () => {
   const { rangeUserCamera: camera } = await import('/src/world/alpine/RangeCamera.js');
   return { target: { ...camera.target }, current: { ...camera.current } };
 });
-const wakeAndClick = async selector => {
-  await page.locator('#stage').dispatchEvent('pointermove', { pointerType: 'mouse', clientX: 20, clientY: 200 });
-  await page.locator(selector).click({ timeout: 10000 });
-};
 const capturePage = async filename => {
   try {
     await page.screenshot({ path: path.join(output, filename), timeout: 5000 });
@@ -63,7 +59,7 @@ try {
   page.setDefaultTimeout(30000);
   page.on('pageerror', error => report.pageErrors.push(error.stack || error.message));
   page.on('console', message => { if (message.type() === 'error') report.consoleErrors.push(message.text()); });
-  const entry = server.url + '/?rangeRenderer=v2&rangeView=teton-jackson-lake&rangeTour=off&seed=315';
+  const entry = server.url + '/?rangeRenderer=v2&rangeView=teton-jackson-lake&rangeTour=off&seed=315&dev=1&mp4Resolution=360p&mp4Fps=30';
   const response = await page.goto(entry);
   check('application boots', response.ok());
   await page.getByText('Browse files', { exact: true }).waitFor({ state: 'visible' });
@@ -169,17 +165,12 @@ try {
   const zoomBeforeExport = report.listenerZoom = await listenerZoom();
   check('wheel input applies off-centre listener zoom before export', zoomBeforeExport.target.fx > 0
     && Math.abs(zoomBeforeExport.target.rx) > 0);
-  await wakeAndClick('#videoExportBtn');
-  check('Export opens a native modal dialog', await page.locator('#videoExportDialog').evaluate(dialog => dialog.open && dialog.matches(':modal')));
-  check('all six video output sizes are offered', await page.locator('#videoExportResolution option').count() === 6);
-  await page.locator('#videoExportResolution').selectOption('360p');
-  await page.locator('#videoExportFps').selectOption('30');
-  await capturePage('export-dialog.png');
-  await page.locator('#videoExportStart').click();
+  check('offline encoding does not add controls to the player', await page.locator('#videoExportBtn, #videoExportDialog').count() === 0);
+  await page.evaluate(() => { void window.__SMW.renderSongMp4(); });
   await page.waitForFunction(() => window.__SMW?.videoExportState?.phase === 'encoding' || window.__SMW?.videoExportState?.phase === 'error', null, { timeout: 180000 });
   report.cancelStarted = await state();
   check('native H.264/AAC support admits rendering', report.cancelStarted.export.phase === 'encoding');
-  await page.locator('#videoExportCancel').click({ timeout: 120000 });
+  await page.evaluate(() => window.__SMW.cancelSongMp4());
   await page.waitForFunction(() => window.__SMW?.videoExportState?.busy === false, null, { timeout: 180000 });
   const cancelled = await state();
   report.cancelled = cancelled;
@@ -189,7 +180,7 @@ try {
   check('cancelled playback returns near its original song time', Math.abs(cancelled.audioMs - before.audioMs) < 150);
   check('cancelled export restores the listener wheel zoom', JSON.stringify(await listenerZoom()) === JSON.stringify(zoomBeforeExport));
   const downloadReady = page.waitForEvent('download', { timeout: 300000 });
-  await page.locator('#videoExportStart').click();
+  await page.evaluate(() => { void window.__SMW.renderSongMp4(); });
   await page.waitForFunction(() => !window.__SMW?.videoExportState?.busy && ['complete', 'error'].includes(window.__SMW?.videoExportState?.phase), null, { timeout: 300000 });
   report.completed = await state();
   report.exportPosesNear5000ms = await page.evaluate(() => window.__cameraStudioExportPoses);
@@ -235,7 +226,7 @@ try {
   report.error = error.stack || String(error);
   if (page) {
     report.failureState = await state().catch(() => null);
-    report.failureText = await page.locator('#videoExportStatus').textContent().catch(() => null);
+    report.failureText = await page.evaluate(() => window.__SMW?.videoExportState?.error).catch(() => null);
     await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});
   }
   console.error(error);

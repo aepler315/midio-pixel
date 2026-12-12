@@ -14,6 +14,7 @@ import { planSongRange, songRangeKey, songReliefJitter } from '../src/world/terr
 import { planDualSummitsScene } from '../src/world/terrain/DualSummitsScene.js';
 import { terrainLyricCue } from '../src/world/alpine/RangeFrame.js';
 import { measuredRange } from '../src/world/terrain/MeasuredRange.js';
+import { aimTurn } from '../src/world/terrain/ShotPath.js';
 import { makeInlandTerrain } from '../src/world/terrain/InlandTerrain.js';
 import MASSIF_CATALOG from '../src/world/terrain/massifCatalogData.js';
 import SCENE_CATALOG from '../src/world/terrain/sceneCatalogData.js';
@@ -328,6 +329,26 @@ test('the STEPPE summit encounters leave its mid-song river shot low and looking
   const durationMs = plan.inland.song.durationMs;
   const flight = compileInlandFlight(data, view, { travelMs: durationMs });
   assertDrawnSummitsVisible(data, flight, durationMs, heightAt);
+  const mobile = makeTerrainMeshHeightSampler(data, 'mobile'), desktop = makeTerrainMeshHeightSampler(data, 'desktop');
+  let last, peakClearance = 0;
+  for (let timeMs = 0; timeMs <= durationMs; timeMs += 100) {
+    const frame = inlandFlightPose({ eyeM: [0,0,0], targetM: [0,0,0] }, flight,
+      { gain: 1, timeMs, progress01: timeMs / durationMs }, { heightAt });
+    const [x, y, z] = frame.eyeM;
+    const agl = y - Math.max(mobile(x, z), desktop(x, z), heightAt(x, z));
+    peakClearance = Math.max(agl, peakClearance);
+    assert.ok(agl > 50, `terrain clearance at ${timeMs} ms is ${agl} m`);
+    if (!last) assert.ok(agl < 160, 'the song opens close to the river');
+    else {
+      const turn = aimTurn(last.eyeM, last.targetM, frame.eyeM, frame.targetM) * 1800 / Math.PI;
+      const speed = Math.hypot(x - last.eyeM[0], z - last.eyeM[2]) * 10;
+      assert.ok(speed > 20 && speed < 350, `ground speed ${speed} m/s at ${timeMs} ms`);
+      assert.ok(Math.abs(y - last.eyeM[1]) < 9, `sudden climb at ${timeMs} ms`);
+      assert.ok(turn < 24, `abrupt pan of ${turn} degrees/s at ${timeMs} ms`);
+    }
+    last = frame;
+  }
+  assert.ok(peakClearance > 320, 'a musical change clears the inversion');
   for (let now = 34000; now <= 38000; now += 500) {
     const { eyeM, targetM } = inlandFlightPose({ eyeM: [0,0,0], targetM: [0,0,0] }, flight,
       { gain: 1, timeMs: now, progress01: now / durationMs }, { heightAt });

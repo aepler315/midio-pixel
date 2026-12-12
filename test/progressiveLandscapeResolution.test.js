@@ -68,17 +68,17 @@ test('quiet construction is monotone, bounded and directly reproducible after se
   assert.equal(policy.landscapeResolutionAt(p, 2).rung, 24);
 });
 
-test('runtime grids keep caption scale continuous and cannot enter saved preferences', () => {
+test('runtime grids use integral caption strokes and cannot enter saved preferences', () => {
   const p = plan(), caption = { rows: [{ name: 'Mountain', label: 'Range' }], credit: 'USGS' };
-  let previous = null;
   for (const grid of p.grids) {
     assert.equal(pixelRenderPolicy({ pixelated: true, grid }).grid, pixelGrid(), 'ordinary ingress remains canonical');
     assert.equal(pixelRenderPolicy({ pixelated: true, runtimeGrid: grid }).grid, grid);
     const layout = layoutPixelCaption(caption, { grid });
     assert.ok(Math.abs(pixelUnit(grid) / grid.width - 1 / 320) < 1e-12);
-    const normalizedWidth = layout.bounds.width / grid.width;
-    if (previous !== null) assert.ok(Math.abs(normalizedWidth - previous) < 1e-12);
-    previous = normalizedWidth;
+    for (const line of layout.lines) {
+      assert.ok([line.x, line.y, line.width].every(Number.isInteger));
+      assert.ok(line.x >= 0 && line.x + line.width <= grid.width);
+    }
     const saved = resolveDisplayPrefs({ saved: { version: 2, look: 'cinematic', pixelGrid: grid.id } }).pixelGrid;
     assert.equal(saved, ['classic', 'classicPlus', 'medium', 'mediumPlus', 'detailed'].includes(grid.id) ? grid.id : 'detailed');
   }

@@ -289,17 +289,27 @@ export function tourSkyDirection(azimuthDeg, altitudeDeg) {
   const az=azimuthDeg*Math.PI/180,alt=altitudeDeg*Math.PI/180,c=Math.cos(alt);
   return [Math.sin(az)*c,Math.sin(alt),-Math.cos(az)*c];
 }
-export function projectSkyDirection(pose,direction,aspect=16/9,projection=null) {
-  const {forward,right,up}=projection?.basis || cameraBasis(pose),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
-  const depth=dot(direction,forward),tan=projection?.tan ?? Math.tan(pose.fovYDeg*Math.PI/360);
-  if(depth<=0)return {xFrac:-10,yFrac:-10,visible:false};
-  let x=dot(direction,right)/(depth*tan*aspect),y=dot(direction,up)/(depth*tan);
+/** The star field reuses one projected point for thousands of directions.
+ * Other callers can keep independent snapshots by omitting `out`. */
+export function projectSkyDirection(pose, direction, aspect = 16 / 9, projection = null, out = {}) {
+  const { forward, right, up } = projection?.basis || cameraBasis(pose);
+  const depth = dot3(direction, forward), tan = projection?.tan ?? Math.tan(pose.fovYDeg * Math.PI / 360);
+  out.inFront = depth > 0;
+  if (!out.inFront) {
+    out.xFrac = out.yFrac = -10;
+    out.visible = false;
+    return out;
+  }
+  let x = dot3(direction, right) / (depth * tan * aspect), y = dot3(direction, up) / (depth * tan);
   if (pose.viewOffset) {
     const { fx, rx, uy } = pose.viewOffset;
     x = (x - rx / (tan * aspect)) / (1 - fx);
     y = (y - uy / tan) / (1 - fx);
   }
-  return {xFrac:(x+1)/2,yFrac:(1-y)/2,visible:Math.abs(x)<1.2&&Math.abs(y)<1.2};
+  out.xFrac = (x + 1) / 2;
+  out.yFrac = (1 - y) / 2;
+  out.visible = Math.abs(x) < 1.2 && Math.abs(y) < 1.2;
+  return out;
 }
 /** A complete sky cylinder: camera yaw exposes different persistent banks. */
 export function tourCloudBanks({pose,width,height,tSec=0,seed=0,count=36,lensScale=1}) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { skyProjector, createSkyCatalogue, createGalacticClouds, cloudDensity, RangeSkyRenderer } from '../src/world/alpine/RangeSkyRenderer.js';
+import { skyProjector, createSkyCatalogue, createGalacticClouds, cloudDensity, RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT } from '../src/world/alpine/RangeSkyRenderer.js';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
 import { TWILIGHT } from '../src/world/DayNight.js';
 
@@ -46,26 +46,52 @@ test('extended sky shapes retain offscreen endpoints that remain in front of the
   assert.ok(Math.abs(rail([2, .2, -1]).xFrac - (a.xFrac * .6 + b.xFrac * .4)) < 1e-10);
 });
 
-test('sky textures use smooth sampling even after native pixel terrain presentation', () => {
+test('the native sky uses nearest-neighbour sampling without leaking canvas state', () => {
   const sky = new RangeSkyRenderer();
   const stack = [];
   const ctx = {
-    imageSmoothingEnabled: false, imageSmoothingQuality: 'low',
+    imageSmoothingEnabled: true, imageSmoothingQuality: 'low',
     save() { stack.push([this.imageSmoothingEnabled, this.imageSmoothingQuality]); },
     restore() { [this.imageSmoothingEnabled, this.imageSmoothingQuality] = stack.pop(); },
     createLinearGradient() { return { addColorStop() {} }; }, fillRect() {},
   };
   let inspected = 0;
   for (const method of ['_milkyWay', '_stars', '_aurora', '_bodies', '_clouds']) sky[method] = c => {
-    assert.equal(c.imageSmoothingEnabled, true);
-    assert.equal(c.imageSmoothingQuality, 'high');
+    assert.equal(c.imageSmoothingEnabled, false);
+    assert.equal(c.imageSmoothingQuality, 'low');
     inspected++;
   };
   sky.draw(ctx, { camera: { tourPose: { eyeM: [0, 0, 0], targetM: [0, 0, -1], fovYDeg: 50, aspect: 16 / 9 } },
     seed: 3, sourceWidth: 1280, sourceHeight: 720, night: 1, timeSec: 1, colors: { top: '#000', mid: '#123', horizon: '#456' } });
   assert.equal(inspected, 5);
-  assert.equal(ctx.imageSmoothingEnabled, false, 'the caller retains its native terrain sampling policy');
+  assert.equal(ctx.imageSmoothingEnabled, true, 'the caller retains its native terrain sampling policy');
   sky.dispose();
+});
+
+test('the sky dither reuses four columns, follows the native grid and leaves no trails on seek', () => {
+  const residency = new GraphicsResidency({ budgetBytes: 8192 });
+  const sky = new RangeSkyRenderer({ residency, makeCanvas: bakingCanvas });
+  const ctx = { createPattern(strip, repeat) {
+    assert.equal(repeat, 'repeat-x');
+    return { strip, setTransform(matrix) { this.matrix = matrix; } };
+  } };
+  const frame = { colors: { top: '#121533', mid: '#915681', horizon: '#fa9041' } };
+  const draw = (scale, horizon) => sky._skyWash(ctx, 720, horizon, frame, 0, scale);
+  try {
+    const small = draw(.25, 360);
+    const pixels = small.strip.pixels.slice(0, 180 * 4 * 4);
+    assert.deepEqual(small.matrix, { a: 4, d: 4 });
+    const rows = Array.from({ length: 180 }, (_, y) => new Set([0, 1, 2, 3].map(x => pixels[16 * y + x * 4])));
+    assert.ok(rows.some(row => row.size === 1), 'some rows are solid');
+    assert.ok(rows.some(row => row.size === 2), 'other rows mix adjacent steps');
+    assert.ok(rows.every(row => row.size <= 2));
+    const big = draw(.5, 220);
+    assert.equal(big.strip, small.strip);
+    assert.deepEqual(big.matrix, { a: 2, d: 2 });
+    assert.deepEqual(draw(.25, 360).strip.pixels.slice(0, pixels.length), pixels);
+    assert.equal(residency.usedBytes, 8192);
+  } finally { sky.dispose(); }
+  assert.equal(residency.usedBytes, 0);
 });
 
 test('finite cloud sprites have distinct stable shapes and scale smoothly with the destination', () => {
@@ -316,6 +342,7 @@ test('the sun takes its colour from colorHex, warms at the horizon and keeps its
     assert.ok(fromWhite(low) > 1.5 * fromWhite(high.at(-1)), `low down the limb is deep in colour, not leaning: ${low}`);
     const setting = stopsOf({ altitude01: .02, colorHex: '#ff7136' });
     assert.ok(setting[0][0] > 250 && setting[0][1] < 215 && setting[0][2] < 165, `a low sun is warm through its core, no white centre: ${setting[0]}`);
+    assert.ok(setting[0][1] - setting.at(-1)[1] <= 22, 'a thin dark ring cannot overpower a ten-pixel sun at dawn');
     // ...yet a warm white-hot heart: a setting sun outshines the twilight it
     // sets into, even dimmed in its horizon band (an all-tint disc was a flat
     // plate no brighter than the glow behind it).
@@ -336,7 +363,7 @@ test('stars behind the moon are cut out, and fade with a fading disc', () => {
   const alphas = disc => {
     const { ctx, ops } = recordingContext();
     sky._stars(ctx, project, 1408, 848, 1, 0, false, disc);
-    return ops.filter(op => op.op === 'fill').map(op => alphaOf(op.style));
+    return ops.filter(op => op.op === 'fillRect').map(op => op.alpha);
   };
   const disc = cover => ({ visible: true, x: 704, y: 424, r: 20, cover });
   const [open, other] = alphas(null);
@@ -353,7 +380,7 @@ test('stars fade in through twilight and are absent in daylight', () => {
   const alpha = night => {
     const { ctx, ops } = recordingContext();
     sky._stars(ctx, project, 1280, 720, night, 0, true, null);
-    return ops.filter(op => op.op === 'fill').reduce((sum, op) => sum + alphaOf(op.style), 0);
+    return ops.filter(op => op.op === 'fillRect').reduce((sum, op) => sum + op.alpha, 0);
   };
   assert.equal(alpha(0), 0);
   assert.ok(alpha(.5) > 0);
@@ -365,15 +392,13 @@ test('star footprints have the same output size across native pixel grids', () =
   const sky = new RangeSkyRenderer();
   sky.stars = [{ direction: [0, .5, -1], brightness: .5, radius: .35, phase: 0, color: 0 }];
   const project = () => ({ xFrac: .4, yFrac: .2, visible: true });
-  const outputRadius = (height, scale) => {
-    const { ctx } = recordingContext();
-    ctx.getTransform = () => ({ a: scale, b: 0 });
-    let radius = null;
-    ctx.arc = (x, y, r) => { radius = r; };
-    sky._stars(ctx, project, height * 16 / 9, height, 1, 0, true, null);
-    return radius * scale;
-  };
-  assert.ok(Math.abs(outputRadius(180, 4) - outputRadius(360, 2)) < 1e-12);
+  for (const scale of [.25, .5]) {
+    const { ctx, ops } = recordingContext();
+    ctx.getTransform = () => ({ a: scale, b: 0, c: 0, d: scale, e: .7, f: .9 });
+    ctx.setTransform = (...args) => assert.deepEqual(args, [1, 0, 0, 1, 0, 0]);
+    sky._stars(ctx, project, 1280, 720, 1, 0, true, null);
+    assert.deepEqual(ops.map(op => op.rect), [[Math.floor(1280 * .4 * scale + .7), Math.floor(720 * .2 * scale + .9), 1, 1]]);
+  }
   sky.dispose();
 });
 
@@ -415,9 +440,9 @@ test('the sky passes its output scale to the bodies', () => {
 test('sky image caches reserve bounded canvas storage and release it on disposal', () => {
   const residency = new GraphicsResidency({ budgetBytes: 2 * 1024 ** 2 });
   const sky = new RangeSkyRenderer({ residency, makeCanvas: () => ({ width: 0, height: 0 }) });
-  sky.buffers.ensure('cloud-0', 192, 128);
+  sky.buffers.ensure('cloud-0', CLOUD_WIDTH, CLOUD_HEIGHT);
   sky.buffers.ensure('moon-lit', 128, 128);
-  assert.equal(residency.usedBytes, (192 * 128 + 128 * 128) * 4);
+  assert.equal(residency.usedBytes, (CLOUD_WIDTH * CLOUD_HEIGHT + 128 * 128) * 4);
   sky.dispose();
   assert.equal(residency.usedBytes, 0);
 });
@@ -435,13 +460,18 @@ test('individual cloud textures reuse, evict with their tint, and reconstruct de
   } });
   sky._seed(315);
   const first = sky._cloud(103), pixels = first.pixels.slice();
+  assert.deepEqual([first.width, first.height], [48, 32]);
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 16) continue;
+    assert.equal(pixels[i + 3] % 17, 0, 'dense coverage uses a 16-value ramp');
+  }
   assert.equal(sky._cloud(103), first);
   assert.equal(paints, 1, 'unchanged bank does not rebake during playback');
-  sky.buffers.ensure('storm-cloud-103', 192, 128);
+  sky.buffers.ensure('storm-cloud-103', CLOUD_WIDTH, CLOUD_HEIGHT);
   for (let i = 0; i < 56; i++) sky._cloud(i + 500);
   assert.equal(sky.cloudCache.size, 48);
   assert.equal(sky.buffers.buffers.has('storm-cloud-103'), false);
-  assert.equal(residency.snapshot().byOwner['range-sky-detail'].live, 48 * 192 * 128 * 4);
+  assert.equal(residency.snapshot().byOwner['range-sky-detail'].live, 48 * CLOUD_WIDTH * CLOUD_HEIGHT * 4);
   assert.ok(residency.usedBytes <= residency.budgetBytes, 'optional shared pixels respect the same graphics budget');
   assert.deepEqual(sky._cloud(103).pixels, pixels, 'returning to a world bank restores exactly its shape');
   sky._seed(316);

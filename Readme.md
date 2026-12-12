@@ -1,21 +1,17 @@
 # Midio Pixel
 
-A music visualizer with real terrain, pixel landscapes, smooth skies and music-driven camera, weather and lighting. It began as an independent copy of [Midio-5](https://github.com/aepler315/Midio-5); [MIDIO_PIXEL.md](MIDIO_PIXEL.md) records that provenance.
+Play a local recording and follow its rivers, ridges and forest canopy from the first phrase to the last. The full recording determines the world. Repeated melodic phrases bring surveyed summits back into view, while the camera continues down the watershed.
 
-This is an experimental project. Renderers, terrain, looks, cameras, worlds, defaults and performance policies can evolve with the current task. [Experimental development](docs/experimental-development.md) and [AGENTS.md](AGENTS.md) describe the workflow; old preservation lists and review holds do not freeze new work.
+**Browse files** opens a song or synchronized stems. **Use a music folder** and **Make playlist** play separate tracks. The player uses the recording's own sound. Press **F** for fullscreen, **Space** to pause, or tap to wake the controls.
 
-Current presentation has one look, Cinematic, at five terrain grids from Classic (320×180) to Detailed (640×360, the default), with automatic quality and Fit/Integer preferences. The Pixel and Palette looks, palettes and dither were removed on November 10, 2026. Landscape combines pixel terrain with smooth sky, water and effects. Uniform is the current pixel sampling mode; old Depth selections migrate to it. These are implementation facts, not permanent design restrictions.
+### The landscape
 
-Hosting: supermaudio.com is GitHub Pages building `main` directly, so every push to `main` deploys on its own (see [Local validation and publishing](docs/local-validation.md)). The current limits are documented in [the validation matrix](docs/test-matrix.md).
+- **One pixel grid.** Classic is 320×180 and Detailed is 640×360. Three intermediate sizes and automatic detail growth are available. The sky, water, particles, weather, light and type share the final grid. Free motion samples fixed patches of terrain in world metres so nearby rock has broad marks and distant summits keep their contours. Presentation uses nearest-neighbour scaling.
+- **A watershed for each recording.** The acoustic fingerprint seeds the scene. Songprint recurrence and phrase timing shape the terrain, select measured mountain pieces and set the flight path. Drainage cuts connected valleys. In some regions the route reaches an alpine lake, a rock narrows or a volcanic rim. Generated regions rearrange measured relief and are fictional places.
+- **Weather that follows the ground.** Bands of mist gather along riverbeds and climb sheltered slopes, occasionally filling a valley to the summits. Look for small amber and turquoise lights tracing the land, changes in wind and cloud shadow, and a short violet trail at a musical arrival.
+- **A moving viewpoint.** The route samples terrain ahead of playback, checks clearance over both mobile and desktop geometry, and times passes and high views to musical events. Short recordings get shorter routes. Recordings without a reliable skyline or timeline can use a catalog landscape.
 
-Drop a recording and fly through a pixel landscape shaped by its music.
-A phrase can take you past a surveyed summit and bring its silhouette back
-from another approach. In the valley, a bend in the river and the trees
-slipping past the camera give you a sense of the distance travelled.
-**Play a sample** takes the same flight with *Proof*, rendered to audio in
-the browser. Your own recordings play with their original sound.
-
-Every song opens in **Landscape** with Uniform pixel scaling.
+See [the reference sequences and verification notes](docs/wilderness.md) for the implementation history and repeatable checks. [MIDIO_PIXEL.md](MIDIO_PIXEL.md) records the original split from [Midio-5](https://github.com/aepler315/Midio-5).
 
 The root app uses plain JavaScript modules and Web Audio, with Canvas 2D
 composition and **Range v2** WebGL2 scenery. If that scenery cannot load or
@@ -46,8 +42,8 @@ LAN access, or set `PORT` to change the port.
    your browser can decode.
 2. Wait while the recording is pulled apart: frequency bands, onsets,
    tempo, pitch, and section structure become one song profile.
-3. When the song is ready it starts in Landscape, after a brief wait for the
-   song's own terrain (the bundled Tetons stand in if it is slow).
+3. Playback starts once the first landscape is ready. A cold load can take
+   several seconds. Slow or unsupported devices can begin on a catalog view.
 4. Watch. Playback is automatic with no score or failure condition.
    Optional taps help calibrate the groove.
 
@@ -60,8 +56,8 @@ Selecting or dropping a new recording stops current playback while it loads.
 URL and library downloads keep playing the current song until the download
 hands off to the loader. **Stop** returns to the upload screen.
 
-The current page accepts local recordings, a music folder, URL loads and
-the sample. MIDI files and SoundFonts are not supported; song-search
+The player accepts local recordings, folders, playlists and URL loads.
+MIDI files and SoundFonts are unsupported. Song-search
 controls are not exposed. The local Soulseek/free-music bridge remains for
 internal or legacy use; Docker and a Soulseek account are not required for
 playback. Every song plays its own audio.
@@ -88,7 +84,7 @@ private environment inputs, public endpoint configuration, limits, and
 verification steps. The adapter reads the library used by Plexamp; playback
 runs in Midio's normal audio and visualizer path.
 
-**Use a music folder** can retain a durable folder handle where the browser supports it. The library reads files from your device. Android browsers with limited directory selection instead offer **Select music files**, using ordinary multiple-file selection for the visit; select those files again after reloading.
+**Use a music folder** can retain a durable folder handle where the browser supports it. The library reads files from your device. If the browser rejects the folder handle, the next tap opens a directory input where available. Android browsers with limited directory support offer **Select music files** for the current visit. Use **Make playlist** to choose tracks directly.
 
 The library sorts by title, artist, album, folder, date added, last played,
 play count or length; filters as you type (`artist:radiohead`,
@@ -129,11 +125,11 @@ batch rendering with ffmpeg, use `node tools/bulk-export.mjs --help`.
 | Snapshot button | Save one current-level, live-sized PNG on Android; save the five detail levels at full HD on desktop |
 | **Browse library** | Open the library: search, sort, folder view, auto-tag. `Esc` closes it |
 | **Timed lyric grounding: on/off** | Enable or skip lyric lookup; remembered between sessions |
-| Stage selector | Choose the render resolution, including 8-bit and 8-bit intensive presets |
-| Frame-rate selector | Cap rendering at 30 or 60 fps |
+| Pixel detail | Choose a fixed grid, or enable Build pixel detail for automatic growth |
+| Frame rate | Defaults to 30 FPS on mobile and 60 on desktop |
 | **BT** chip | The Bluetooth delay, set by **Sync** or typed in by hand. Fades with the rest of the HUD; held open while its editor is |
 | **Sync** button or `C` | Tap along with what you hear; the Bluetooth delay follows your taps, live ([docs](docs/sync-calibration.md)) |
-| `F` / `J` | Tap the low / high percussion parts for groove calibration |
+| F / Space | Toggle fullscreen / pause playback |
 | `P` | Toggle the FPS display |
 | `F3` | Toggle section labels on the mountain seekbar |
 
@@ -202,7 +198,7 @@ Range fallback. **Settings → Performance → Landscape renderer** (or
 **WebGL post-effects overlay** (`?renderer=webgl`) is separate; it is not the
 switch for Range v2.
 
-Every setting is in the in-app **Settings** panel (title screen, or the
+Player preferences are in the **Settings** panel (title screen, or the
 Settings button during playback); URL parameters remain optional overrides for
 links, tests and benchmarks. See [settings](docs/settings.md) and the
 generated [URL parameter reference](docs/url-parameters.md).
@@ -221,7 +217,7 @@ Landscape selects geographic views from its scene catalog. Authored rails, per-s
 
 The catalog distinguishes runtime-eligible views from candidates through its existing metadata and identity checks. Those states describe what the current loader can select. New locations, routes, shot libraries, camera techniques and eligibility policies may be developed under the current task; historical view counts, expansion waves and quality holds are not development caps.
 
-Developer paths include [direct terrain](docs/direct-terrain-experiment.md), [compiled terrain](docs/compiled-terrain-experiment.md), and [terrain shading](docs/terrain-shading-study.md). Their query switches and current limitations are documented with each implementation. A trial's rejected result or initial scope can inform another trial without prohibiting it.
+Developer paths include [compiled terrain](docs/compiled-terrain-experiment.md), and [terrain shading](docs/terrain-shading-study.md). Their query switches and current limitations are documented with each implementation. A trial's rejected result or initial scope can inform another trial without prohibiting it.
 
 Older [scenic-tour records](docs/scenic-tours.md), [scouting audit](docs/camera-scouting-audit-2026-10-22.md) and [rebuild review](docs/scenic-rebuild-review-2026-10-22.md) retain source identities, observations and unfinished questions at those revisions. Consult current code for delivered behavior and the [development policy](docs/experimental-development.md) for current workflow.
 
@@ -246,7 +242,7 @@ checkout is behind), or to use another port:
 ## Repository layout
 
 ```text
-index.html   Recording/sample entry, playback controls
+index.html   Recording and folder entry, playback controls
 src/
   main.js    Loading, playback lifecycle, and app coordination
   core/      NoteEvent timeline, Conductor, ParamBus
@@ -399,7 +395,7 @@ Display settings choose the pixel detail and Fit/Integer scaling; quality is Aut
 
 ## Minimum performance target
 
-The JOYING JY-UTS18N12 Android head unit is the minimum supported performance
+The JOYING JY-UTS18N12 Android head unit is the minimum intended performance
 target. Validate sustained playback and scene transitions in fullscreen on
 the unit. Lower-spec devices are best effort. Android uses mobile terrain
 detail and adaptive quality, including on wide head-unit displays.

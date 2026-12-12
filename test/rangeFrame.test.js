@@ -45,6 +45,22 @@ const pose = { worldX: 1000, midioX: 400, midioDrawX: 402, midioY: 500 };
 const vp = (w, h, bw, bh) => viewportState({ logicalWidth: w, logicalHeight: h, backingWidth: bw, backingHeight: bh, overscanPx: 64 });
 const scenes = new Map([['RAINFOREST', { view: { id: 'nc-ross-lake-north' }, fallbackReason: null }]]);
 
+test('an incoming measured stage starts at the heard station during the catalog transition', () => {
+  const sim = fakeSim(3);
+  sim.biomes.durationMs = 101000;
+  sim.heardTimeMs = 35000;
+  const catalog = { id: 'catalog' };
+  const inland = { id: 'watershed', songprintComposition: {},
+    songRange: { plan: { inland: { song: { measured: true, durationMs: 100000 } } } } };
+  const read = renderedViews => buildRangeFrame({ frameId: 1, sim, pose, renderedViews }).performance.songprintOrbit;
+  const expected = { gain: 1, progress01: 35000 / 101000, timeMs: 35000, travelMs: 101000 };
+  assert.deepEqual(read([catalog, inland]), expected);
+  assert.deepEqual(read([inland]), expected);
+  assert.equal(read([catalog]), undefined);
+  sim.biomes.terrainPreview = true;
+  assert.equal(read([inland]), undefined);
+});
+
 test('a failed signature stage restores catalog camera, rise and weather immediately', () => {
   const sim = fakeSim(30);
   sim.biomes.songTerrain = { signaturePerformance: { id: 'dual-summits', viewId: 'pair' },

@@ -1,11 +1,11 @@
-// The authored demo song behind "Play a sample": a known score, not a random
+// Regression fixture for the signal-processing tests. A known score, not a random
 // timeline. Because we wrote the notes, we know exactly where every kick,
 // lead stab, drop and rest falls; expectedChoreography() derives that ground
 // truth from the score, so tests can hold the audio render and the drop
 // detector to it. When they disagree, the song is right.
-import { Role, GM_DRUM, makeNoteEvent, sortNoteEvents } from './NoteEvent.js';
-import { Lane } from './Casting.js';
-import { CueKind, splitCues } from './ConductorTrack.js';
+import { Role, GM_DRUM, makeNoteEvent, sortNoteEvents } from '../../src/core/NoteEvent.js';
+import { Lane } from '../../src/core/Casting.js';
+import { CueKind, splitCues } from '../../src/core/ConductorTrack.js';
 
 export const DEMO_BPM = 120;
 export const DEMO_BARS = 48;
@@ -15,9 +15,7 @@ const BEAT_MS = 60000 / DEMO_BPM;       // 500
 const BAR_MS = BEAT_MS * 4;             // 2000
 export const DEMO_DURATION_MS = DEMO_BARS * BAR_MS;
 
-// A minor / C major diatonic. Melody lives in the upper octave so Midasus
-// has a wide pitch-space; bass sits two octaves down for Broshi.
-const SCALE = [57, 60, 62, 64, 67, 69, 72, 74]; // A C D E G A C D
+// A minor / C major diatonic.
 const CHORDS = {
   Am: [57, 60, 64],
   F:  [53, 57, 60],
