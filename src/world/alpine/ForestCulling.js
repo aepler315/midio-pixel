@@ -42,7 +42,8 @@
 // - Wind (windAt), horizontal only and scaled by y01^2 <= 1: sway
 //   WIND_SWAY * WIND_SWAY_PEAK * |uWind.x|, gust GUST_LEAN (its lean is
 //   clamped to [-1, 1]), and the storm's |uWind.y| along the unit
-//   WIND_DIR, all times H; doubled
+//   WIND_DIR, plus the radial gust (peak at radius 1/sqrt(3)).
+//   Multiply their sum by H, then double
 //   (MIRROR_BOUND_SAFETY).
 // - The song's rise (LandRise.js), applied last: riseLift(p) contracts
 //   every vertex's height toward the shared flat base. The map is
@@ -71,7 +72,11 @@ const finite = v => Number.isFinite(v) ? v : Infinity;
  *  from the forest's uniforms (no safety factor). */
 export function forestLean(u) {
   const wind = u?.uWind?.value;
-  return WIND_SWAY * WIND_SWAY_PEAK * Math.abs(finite(wind?.x)) + GUST_LEAN + Math.abs(finite(wind?.y));
+  // The localized gust has magnitude .068 * |power| * r * max(0, 1 - r²).
+  // A program without the light uniform gets the default zero vector.
+  const valley = u?.uValleyLight?.value;
+  const local = valley ? .068 * (2 / (3 * Math.sqrt(3))) * Math.abs(finite(valley.w)) : 0;
+  return WIND_SWAY * WIND_SWAY_PEAK * Math.abs(finite(wind?.x)) + GUST_LEAN + Math.abs(finite(wind?.y)) + local;
 }
 
 // Asset extents per base position attribute (the lite twin swaps its base
