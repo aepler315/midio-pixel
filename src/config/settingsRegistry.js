@@ -294,7 +294,7 @@ export const SETTINGS = Object.freeze([
   {
     id: 'pixelGrid', url: 'pixelGrid', section: 'appearance', group: 'Resolution', tier: 'basic', maturity: 'stable',
     label: 'Pixel detail', type: 'enum', default: CINEMATIC_PIXEL_GRID,
-    description: 'The terrain pixel grid. Larger grids cost more GPU work; Detailed is four times Classic.',
+    description: 'The whole scene uses this grid. Detailed draws four times as many pixels as Classic.',
     options: [
       { value: 'classic', label: 'Classic — 320×180' }, { value: 'classicPlus', label: 'Classic+ — 400×225' },
       { value: 'medium', label: 'Medium — 480×270' }, { value: 'mediumPlus', label: 'Medium+ — 560×315' },
@@ -310,14 +310,13 @@ export const SETTINGS = Object.freeze([
     description: 'Start at Classic pixels and sharpen to Detailed as the mountains rise. Choosing a fixed Pixel detail turns this off.',
     persist: 'saved', storage: displayField('buildPixelDetail'), lifecycle: 'live', controlId: 'display-buildPixelDetail',
     requires: [
-      { id: 'directTerrain', is: false, reason: 'The terrain-only pixel experiment draws at a fixed grid.' },
       { id: 'voxelRange', is: false, reason: 'The voxel pilot draws at a fixed grid.' },
     ],
   },
   {
     id: 'pixelMotion', url: 'pixelMotion', section: 'appearance', group: 'Presentation', tier: 'basic', maturity: 'experimental',
     label: 'Pixel motion', type: 'enum', default: 'free',
-    description: 'Free motion places moving details between grid cells. Classic keeps their positions on the terrain pixel grid.',
+    description: 'Free motion follows physical surface details as the camera moves. Classic samples directly on the fixed grid.',
     options: [{ value: 'free', label: 'Free motion' }, { value: 'classic', label: 'Classic grid' }],
     persist: 'saved', storage: displayField('pixelMotion'), lifecycle: 'live', controlId: 'display-pixelMotion',
     requires: [{ id: 'voxelRange', is: false, reason: 'The standalone voxel pilot uses its own pixel renderer.' }],
@@ -360,7 +359,7 @@ export const SETTINGS = Object.freeze([
       if (value == null) return undefined;
       const raw = String(value).toLowerCase();
       return raw === '4k' ? '2160p' : /^\d+$/.test(raw) ? `${raw}p` : raw;
-    }, ['resolutionId', 'fps']), lifecycle: 'live', control: 'external', controlTarget: 'mp4Export', controlLabel: 'Export video…',
+    }, ['resolutionId', 'fps']), lifecycle: 'live', ui: false,
   },
   {
     id: 'mp4Fps', section: 'playback', group: 'Video export', tier: 'basic', maturity: 'stable',
@@ -369,7 +368,7 @@ export const SETTINGS = Object.freeze([
     options: [{ value: 30, label: '30 fps' }, { value: 60, label: '60 fps' }],
     normalize: value => [30, 60].includes(Number(value)) ? Number(value) : undefined,
     persist: 'saved', storage: recordField(MP4_EXPORT_STORAGE_KEY, 'fps', undefined, ['resolutionId', 'fps']), lifecycle: 'live',
-    control: 'external', controlTarget: 'mp4Export', controlLabel: 'Export video…',
+    ui: false,
   },
 
   {
@@ -535,8 +534,8 @@ export const SETTINGS = Object.freeze([
   {
     id: 'fpsCap', url: 'fpsCap', section: 'performance', group: 'Frame rate', tier: 'developer', maturity: 'diagnostic',
     urlNote: '`30` or `60`.',
-    label: 'Frame rate', type: 'enum', default: 60,
-    description: '60 draws every frame; 30 skips every other frame and halves GPU work.',
+    label: 'Frame rate', type: 'enum', default: env => env.mobile ? 30 : 60,
+    description: 'Target 30 fps on mobile and 60 fps on desktop. The display and graphics budget determine the delivered rate.',
     options: [{ value: 60, label: '60 fps' }, { value: 30, label: '30 fps' }],
     normalize: v => ([30, 60].includes(Number(v)) ? Number(v) : undefined),
     parseUrl: raw => ([30, 60].includes(Number(raw)) ? ok(Number(raw)) : bad(`expected 30 or 60, got "${raw}"`)),
@@ -650,14 +649,6 @@ export const SETTINGS = Object.freeze([
   },
 
   // ---- Experiments: rendering
-  {
-    id: 'directTerrain', url: 'directTerrain', section: 'experiments', group: 'Rendering experiments', tier: 'experimental', maturity: 'experimental',
-    urlNote: 'only `1` enables it.',
-    label: 'Terrain-only pixel pipeline', type: 'boolean', default: true,
-    description: 'Compose sky, water and effects at output resolution and sample only the terrain onto the pixel grid. Colours can differ from normal playback.',
-    parseUrl: strictFlag,
-    persist: 'saved', storage: unified('directTerrain'), lifecycle: 'live', requires: [V2_ONLY],
-  },
   {
     id: 'voxelRange', url: 'voxelRange', section: 'experiments', group: 'Rendering experiments', tier: 'experimental', maturity: 'experimental',
     urlNote: 'only `1` enables it.',
@@ -805,10 +796,11 @@ export function isMenuSetting(def) {
  *  accepted and reported as ignored, never an error. */
 export const RETIRED_PARAMS = Object.freeze({
   style: 'The Classic/Rendered style switch was retired; one look remains.',
-  rangePipeline: 'The single-stage pipeline was removed with the Pixel and Palette looks; Cinematic always uses the hybrid composite.',
+  rangePipeline: 'The complete landscape uses its native pixel grid.',
+  directTerrain: 'The terrain-only experiment has been retired. Sky, water and terrain share one grid.',
   experience: 'Every song plays in Landscape.',
   rangeExperience: 'Every song plays in Landscape.',
-  pixelScale: 'Pixel scaling is Uniform; the option was removed.',
+  pixelScale: 'The screen grid is fixed. The terrain shader adapts material detail to distance.',
   seed: 'Seeds are not read from the URL; tools pin them through the page.',
   fpsHud: 'Use fps=1.',
 });

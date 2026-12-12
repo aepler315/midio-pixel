@@ -36,9 +36,9 @@ Lifecycle: when a change reaches a running page.
 | `songprintAudioResponse` | Follow the audio | `1`, `0` | `on` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `songprintEntities` | Beat tracers | `1`, `0` | `on` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 
-- `pixelGrid` — The terrain pixel grid. Larger grids cost more GPU work; Detailed is four times Classic.
-- `buildDetail` — Start at Classic pixels and sharpen to Detailed as the mountains rise. Choosing a fixed Pixel detail turns this off. Inactive unless: The terrain-only pixel experiment draws at a fixed grid. The voxel pilot draws at a fixed grid.
-- `pixelMotion` — Free motion places moving details between grid cells. Classic keeps their positions on the terrain pixel grid. Inactive unless: The standalone voxel pilot uses its own pixel renderer.
+- `pixelGrid` — The whole scene uses this grid. Detailed draws four times as many pixels as Classic.
+- `buildDetail` — Start at Classic pixels and sharpen to Detailed as the mountains rise. Choosing a fixed Pixel detail turns this off. Inactive unless: The voxel pilot draws at a fixed grid.
+- `pixelMotion` — Free motion follows physical surface details as the camera moves. Classic samples directly on the fixed grid. Inactive unless: The standalone voxel pilot uses its own pixel renderer.
 - `scaling` — Fit fills the window and keeps the aspect. Integer uses evenly sized screen pixels, with borders when needed. Fullscreen always covers.
 - `songVisualization` — Choose Landscape or scan a song’s harmonic print into moving ink. Playback and video export use the chosen visualization.
 - `songprintEffect` — Resonance shows the whole print. Faultline opens a cut through its layers. Apertures and Folded ink follow overlapping edges. Inactive unless: Choose Songprint 2D under Song visualization.
@@ -113,7 +113,7 @@ Lifecycle: when a change reaches a running page.
 | `fps` | Show frame rate | see note | `off` | Live | yes (developer) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 
 - `maxQuality` — The most detail automatic quality may use. It still sheds detail below this to keep playback smooth.
-- `fpsCap` — 60 draws every frame; 30 skips every other frame and halves GPU work. URL rule: `30` or `60`.
+- `fpsCap` — Target 30 fps on mobile and 60 fps on desktop. The display and graphics budget determine the delivered rate. URL rule: `30` or `60`.
 - `perf` — Where automatic quality starts each song. Automatic starts phones and small screens one step down. Lite starts two steps down; Full starts at full detail.
 - `rangeRenderer` — 3D terrain uses WebGL2 scenery and falls back to the painted ranges on its own when it cannot run. Painted always uses the lighter 2D ranges. Inactive unless: The Teton highway tour always uses 3D terrain.
 - `fps` — An on-screen frames-per-second counter. The P key toggles it too. URL rule: the bare parameter (any value except `0`/`off`) shows the counter.
@@ -122,8 +122,8 @@ Lifecycle: when a change reaches a running page.
 
 | Parameter | Setting | Values | Default | Lifecycle | In Settings | Persistence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mp4Resolution` | Video export resolution | `360p`, `480p`, `720p`, `1080p`, `1440p`, `2160p` | `1080p` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
-| `mp4Fps` | Video export frame rate | `30`, `60` | `30` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
+| `mp4Resolution` | Video export resolution | `360p`, `480p`, `720p`, `1080p`, `1440p`, `2160p` | `1080p` | Live | no (URL only) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
+| `mp4Fps` | Video export frame rate | `30`, `60` | `30` | Live | no (URL only) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `shuffle` | Shuffle | `1`, `0` | `on` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `continuous` | Continuous play | `1`, `0` | `off` | Live | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `lyrics` | Timed lyric grounding | `1`, `0` | `on` | Next song | yes | Saved in this browser when changed in Settings; a URL value lasts for the visit |
@@ -149,7 +149,6 @@ Lifecycle: when a change reaches a running page.
 | `rangeRelief` | Fixed composed relief | 0.25–6 (empty: automatic) | automatic | Next song | yes (developer) | Not saved; kept in the address bar so a reload or shared link reproduces it |
 | `songRangeLayout` | Composed pilot layout | text matching `^[A-Za-z0-9._-]{1,80}$` | automatic | Next song | no (URL only) | Not saved; kept in the address bar so a reload or shared link reproduces it |
 | `renderer` | WebGL post-effects overlay | `canvas`, `webgl` | `webgl` | Renderer restart | yes (experimental) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
-| `directTerrain` | Terrain-only pixel pipeline | see note | `on` | Live | yes (experimental) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `voxelRange` | Voxel range pilot | see note | `off` | Reload | yes (experimental) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `terrainShading` | Mount Moran snow study | `off`, `moran` | `off` | Renderer restart | yes (experimental) | Saved in this browser when changed in Settings; a URL value lasts for the visit |
 | `compiledTerrain` | Compiled terrain (Monument Valley pilot) | `original`, `columns`, `mesh` | `original` | Renderer restart | yes (developer) | Not saved; kept in the address bar so a reload or shared link reproduces it |
@@ -173,7 +172,6 @@ Lifecycle: when a change reaches a running page.
 - `rangeRelief` — A fixed relief scale for composed stages (1 = measured) instead of the framing rule. Empty uses the rule. Inactive unless: Applies to composed song ranges.
 - `songRangeLayout` — Run a catalog pilot layout (song-range-pilot-a/b/c) through the runtime, to compare with its offline stage.
 - `renderer` — Draw the optional WebGL post-effects overlay on top of Canvas 2D. Falls back to Canvas 2D when WebGL is unavailable.
-- `directTerrain` — Compose sky, water and effects at output resolution and sample only the terrain onto the pixel grid. Colours can differ from normal playback. URL rule: only `1` enables it. Inactive unless: Needs the 3D landscape renderer.
 - `voxelRange` — Replace the landscape with the White Mountains voxel pilot (a 16 MB download, WebGL2). URL rule: only `1` enables it.
 - `terrainShading` — Curvature-aware snow edges on Mount Moran in the Jackson Lake view. Other views are unchanged. URL rule: only `moran` enables the study. Inactive unless: Needs the 3D landscape renderer.
 - `compiledTerrain` — Replace the terrain draw for the pilot view with precompiled meshes. Needs packs from npm run build:compiled-terrain; without them the original renderer draws. URL rule: `columns` or `mesh`; `off`/`original`/empty or an unknown value draws the original (unknown values are reported). Inactive unless: Needs the 3D landscape renderer.
@@ -205,10 +203,11 @@ Lifecycle: when a change reaches a running page.
 Accepted without error, reported as ignored in Diagnostics.
 
 - `style` — The Classic/Rendered style switch was retired; one look remains.
-- `rangePipeline` — The single-stage pipeline was removed with the Pixel and Palette looks; Cinematic always uses the hybrid composite.
+- `rangePipeline` — The complete landscape uses its native pixel grid.
+- `directTerrain` — The terrain-only experiment has been retired. Sky, water and terrain share one grid.
 - `experience` — Every song plays in Landscape.
 - `rangeExperience` — Every song plays in Landscape.
-- `pixelScale` — Pixel scaling is Uniform; the option was removed.
+- `pixelScale` — The screen grid is fixed. The terrain shader adapts material detail to distance.
 - `seed` — Seeds are not read from the URL; tools pin them through the page.
 - `fpsHud` — Use fps=1.
 - `version` — Read by the version-history shell (src/ui/HistoryPicker.js), not the app.

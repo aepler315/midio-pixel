@@ -13,10 +13,9 @@ export const WIND_SWAY_PEAK = (0.6 + 0.25) * Math.hypot(1, 0.4);
 export const WIND_MAX_GAIN = 1.8;
 /** Crown lean at a full gust, as a fraction of tree height. */
 export const GUST_LEAN = 0.08;
-/** Headroom the detail footprint keeps over the leans below, as a
- *  fraction of height: the reach of the retired cast's tree parting.
- *  Nothing leans this far now; it stays so every batch's detail weight
- *  (ForestDetail) is unchanged. */
+/** Detail footprint headroom, as a fraction of tree height. This includes
+ *  the storm's music gust (at most .027) and the local valley gust
+ *  (.068 times the peak of r * (1 - r²) in [0, 1], less than .027). */
 export const DETAIL_LEAN_HEADROOM = 0.2;
 /** Downwind lean under the full squall, as a fraction of height. */
 export const STORM_LEAN = 0.03;

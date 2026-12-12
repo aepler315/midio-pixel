@@ -1,7 +1,7 @@
 import { copySongprint, copySongprintSkyline } from '../../audio/SongprintData.js';
 import { clamp01 } from '../../utils/math.js';
 
-export const INLAND_TERRAIN_VERSION = 5;
+export const INLAND_TERRAIN_VERSION = 6;
 
 // The fine noise every region is carved from. One fixed ground for every
 // song, like bedrock: it never depends on a recording, so it adds no hash.

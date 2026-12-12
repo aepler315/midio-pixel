@@ -4,7 +4,7 @@ import { BiomeManager } from '../src/world/BiomeManager.js';
 import { SpaceRidge } from '../src/world/SpaceRidge.js';
 import { RidgeMotionHistory } from '../src/world/RidgeMotionHistory.js';
 import { buildRangeFrame } from '../src/world/alpine/RangeFrame.js';
-import { RangeSkyRenderer } from '../src/world/alpine/RangeSkyRenderer.js';
+import { RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT } from '../src/world/alpine/RangeSkyRenderer.js';
 import { createRangeSkyComposition } from '../src/world/alpine/RangeSkyComposition.js';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
 import { LerpCache } from '../src/utils/color.js';
@@ -140,7 +140,7 @@ test('unchanged storm tint reuses pixels while bank placement and opacity remain
     assert.deepEqual(moved[0].pixels, first[0].pixels);
     assert.deepEqual(moved[0].rect, [90, 8, 80, 24]);
     assert.equal(moved[0].alpha, .4);
-    assert.equal(f.residency.usedBytes, 192 * 128 * 4, 'reuse does not allocate another sprite');
+    assert.equal(f.residency.usedBytes, CLOUD_WIDTH * CLOUD_HEIGHT * 4, 'reuse does not allocate another sprite');
   } finally { f.sky.dispose(); }
   assert.equal(f.residency.usedBytes, 0);
 });

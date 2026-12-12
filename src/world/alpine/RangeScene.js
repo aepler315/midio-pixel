@@ -28,6 +28,7 @@ import { rangeRenderPolicy, supportedSamples, msaaOverride, sceneTargetBytes, si
 import { prepareTerrainAssets, RangeAssetError } from './RangeAssets.js';
 import { createSurfaceTextureAsync, terrainUniforms, createBandGeometries, createBandGeometriesAsync, riverBankTextureBytes } from './TerrainGL.js';
 import { syncGustUniforms, syncWaterMusicUniforms, sceneUniforms, createSceneMaterial, createDepthMaterial, setLinearFromHex, createMaterialTextures, applyMaterial, SCENE_VERT, FEATURE_FRAG, useSlotRise } from './TerrainMaterial.js';
+import { syncTerrainMusicLights } from './TerrainMusicLight.js';
 import { terrainFeatureSegmentsAsync } from './TerrainFeatures.js';
 import { CrestProbe, FINE_FRAG } from './CrestProbe.js';
 import { inlandMaterialRules, loadMaterialPack, materialGpuBytes, RULE_DEFAULTS, validateWaterRules } from './MaterialPackage.js';
@@ -2027,7 +2028,7 @@ export class RangeScene {
         const targets = [...BANDS.map(band => [scenes[band]]), [depthScene],
           ...(riseGround ? [[riseGround.scene]] : [])];
         if (stageGL) targets.push([stageGL.scene, stageGL.camera]);
-        const checked = new Set();
+        const programs = new Set();
         // The ownership twins of the depth pre-pass link too (swapped in only
         // for multisampled pre-passes; a failed link must not appear later).
         if (ownershipMaterials) {
@@ -2048,19 +2049,29 @@ export class RangeScene {
         try {
           for (const [scene, camera = this.camera, target = null] of targets) {
             for (const m of this.renderer.compile(scene, camera, target)) {
-              if (checked.has(m)) continue;
-              checked.add(m);
-              for (const program of this.renderer.properties.get(m).programs.values()) {
-                if (gl.getProgramParameter(program.program, gl.LINK_STATUS)) continue;
-                if (gl.isContextLost()) throw new RangeAssetError('context-lost', `GPU context lost while compiling ${view.id}`);
-                const log = shaderFailureLog(gl, program.program);
-                throw new RangeAssetError('shader', `${view.id}: ${log}`);
-              }
+              // Link all variants before polling, so driver work can overlap.
+              for (const linked of this.renderer.properties.get(m).programs.values()) programs.add(linked.program);
             }
           }
         } finally {
           forest.tour?.setCompileVisible(false);
         }
+        // LINK_STATUS forces a synchronous wait on drivers which are still
+        // translating GLSL. KHR lets playback continue until linking ends.
+        const parallel = gl.getExtension?.('KHR_parallel_shader_compile');
+        for (const program of programs) {
+          if (parallel) {
+            while (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+              if (gl.isContextLost()) throw new RangeAssetError('context-lost', 'GPU context lost during shader preparation');
+              if (stale()) throw new RangeAssetError('stale', 'Scene superseded during shader preparation');
+              await yieldToMain();
+            }
+          }
+          if (gl.getProgramParameter(program, gl.LINK_STATUS)) continue;
+          if (gl.isContextLost()) throw new RangeAssetError('context-lost', 'GPU context lost during shader preparation');
+          throw new RangeAssetError('shader', view.id + ': ' + shaderFailureLog(gl, program));
+        }
+        if (stale()) throw new RangeAssetError('stale', 'Scene superseded during shader preparation');
         const prepared = {
           view, generation, manifest: cpu.manifest, data, railOnly, identity: cpu.identity, tourCpuKey: opts.tourCpuKey,
           slotRise, surface, uniforms, material, materialFeatureCache, materialFeatureStatus: materialFeatureAdmission.status, depthMaterial, ownershipMaterials, horizon, hierarchy, tourHorizon, tourHierarchy, mistFlow, tourMistFlow, riseGround, openingCoverage, depthBandMeshes: depthMeshes, geometries: geos.geometries, fringes: geos.fringes, fringeMeshes, fringeTravel, scenes, depthScene, depthScenes,
@@ -2760,6 +2771,7 @@ export class RangeScene {
       u.uWind.value.set(wind[0], wind[1]);
     }
     syncWaterMusicUniforms(u, frame.effects);
+    syncTerrainMusicLights(p, frame);
     const rung = rangeQuality(frame.qualityLevel);
     u.uForestKeep.value = rung.forestKeep;
     // Trees show with the narrative's materials; the detail ring shows one
@@ -2858,6 +2870,7 @@ export class RangeScene {
     const flow = this._setMistFlow(p);
     const mp = mistParams({ rules: p.rules, waterLevelM: p.waterLevelM, heightRange: [u.uHeightRange.value.x, u.uHeightRange.value.y],
       tSec: frame.timeMs / 1000, calm01: 1 - (frame.music?.groove ?? 0),
+      seed: frame.seed, storm, windGust01: frame.performance?.songprintWeather?.windGust01,
       sea01: frame.cloudSea01 ?? 0, flow, riseSink: 1 - rise01, riseBaseM: baseM });
     const quality = rangeQuality(frame.qualityLevel);
     // The score thins and lights the mist (atmosphereMusic; neutral when silent).
@@ -2897,7 +2910,8 @@ export class RangeScene {
     u.uMistBase.value = mp.baseM;
     u.uMistHeight.value = mp.heightM;
     u.uMistTime.value = mp.tSec;
-    mistDrift(mp.tSec).forEach((d, i) => u.uMistDrift.value[i].set(d[0], d[1]));
+    const drift = mistDrift(mp.tSec, mp, this._scratch().mistDrift ??= [[0, 0], [0, 0], [0, 0]]);
+    for (let i = 0; i < drift.length; i++) u.uMistDrift.value[i].set(drift[i][0], drift[i][1]);
     u.uMistFill.value = mp.fill;
     u.uMistLayer.value.set(mp.baseM, mp.heightM, mp.tSec, mp.fill);
     // Lit mist: the air's colour lifted toward the key light (display domain).

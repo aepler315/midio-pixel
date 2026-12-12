@@ -236,7 +236,7 @@ export function mountSettingsPanel(root, { store, optionSources = {}, availabili
     const id = `setting-control-${def.controlTarget}`;
     const control = controls.get('external')(def, { doc, id, actions });
     const description = def.controlTarget === 'cameraStudio' ? 'Choose camera motion and framing in Camera Studio during 3D playback.'
-      : def.controlTarget === 'mp4Export' ? 'Choose video size and frame rate, then render the complete song as an MP4.' : def.description;
+      : def.description;
     const desc = el(doc, 'p', { className: 'hint settingDesc', id: `${id}-desc`, text: description });
     control.input.setAttribute('aria-describedby', desc.id);
     const note = el(doc, 'p', { className: 'settingNote', role: 'note', hidden: true });

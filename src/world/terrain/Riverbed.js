@@ -3,6 +3,7 @@
 // profile is pinned at every confluence, including when a bedrock sill
 // concentrates a reach's available fall into one lip and plunge pool.
 import { clamp01, lerp } from '../../utils/math.js';
+import { finishPreparation } from '../alpine/PreparationSteps.js';
 
 const G = 9.81, WATER_DENSITY = 1000, GRAIN_DENSITY = 2650;
 const smooth = t => { const v = clamp01(t); return v * v * (3 - 2 * v); };
@@ -67,7 +68,7 @@ function bedrockSteps(r, arc, pins, field) {
     for (let i = start + 1; i < end - 1; i++) {
       const p = pts[i], w = p.channelM, span = Math.max(110, 2.4 * w);
       const a = stationAt(arc, arc[i] - span), b = stationAt(arc, arc[i + 1] + span);
-      if (a < start || b > end || a >= i || b <= i + 1) continue;
+      if (a < start || b > end || a >= i || b <= i + 1 || p.lakeRadiusM) continue;
       const run = arc[b] - arc[a], drop = pts[a].bed - pts[b].bed;
       const grade = drop / Math.max(1, run), hard = resistance(p, field);
       const lipLength = arc[i + 1] - arc[i];
@@ -130,7 +131,7 @@ function formIslands(r, arc, deposits, pins) {
   let next = 0;
   for (let i = 1; i < pts.length - 1; i++) {
     const p = pts[i], h = p.hydro, w = p.channelM;
-    if (arc[i] < next || w < 36 || h.slope > .009 || h.rapid > .35 || h.bankRock > .65 || Math.abs(h.barSide) > .55) continue;
+    if (p.lakeDepthM || arc[i] < next || w < 36 || h.slope > .009 || h.rapid > .35 || h.bankRock > .65 || Math.abs(h.barSide) > .55) continue;
     const broad = p.broad ?? 0, reach = (2.4 + .7 * broad) * w;
     const a = stationAt(arc, arc[i] - reach), b = stationAt(arc, arc[i] + reach);
     if (a === i || b === i || arc[i] - arc[a] < reach * .7 || arc[b] - arc[i] < reach * .7
@@ -179,7 +180,7 @@ function formIslands(r, arc, deposits, pins) {
   r.islands = islands;
 }
 
-function route(r, tributaries, field, meetings) {
+function* route(r, tributaries, field, meetings) {
   const pts = r.points, n = pts.length, last = n - 1;
   const arc = new Float64Array(n), receipts = new Map();
   for (let i = 1; i < n; i++) arc[i] = arc[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
@@ -210,19 +211,24 @@ function route(r, tributaries, field, meetings) {
     area += receipts.get(i)?.area ?? 0;
     local[i] = Math.max(0, available[i] - area); area += local[i];
     discharge[i] = specificQ * area;
-    p.channelM = halfWidth(p, discharge[i]);
-    p.floorM = Math.max(p.channelM + 1, (p.floorM ?? oldWidth * 3) * p.channelM / oldWidth);
+    const channel = halfWidth(p, discharge[i]);
+    p.channelM = Math.max(channel, p.lakeRadiusM ?? 0);
+    // A lake floods the valley floor. It does not widen the surrounding
+    // floodplain by the same factor as its submerged cross-section.
+    p.floorM = Math.max(p.channelM + 1 + 3 * (p.lakeDepthM ?? 0), (p.floorM ?? oldWidth * 3) * channel / oldWidth);
   }
   const pins = [...new Set([0, ...receipts.keys(), last])].sort((a, b) => a - b);
+  yield 'bedrock';
   const { fall, pool } = bedrockSteps(r, arc, pins, field), slopes = reachSlopes(pts, arc);
   const deposits = new Float64Array(n);
   let fine = 0, coarse = 0, suppliedKgS = 0, erodedKgS = 0, depositedKgS = 0, incomingKgS = 0;
   for (let i = 0; i < n; i++) {
+    if ((i & 1023) === 0) yield 'sediment';
     const p = pts[i], q = discharge[i], w = 2 * p.channelM, slope = slopes[i], hard = resistance(p, field);
     const distance = i ? arc[i] - arc[i - 1] : 0;
     const substrate = clamp01(.17 + .48 * hard + .3 * (p.gorge ?? 0) + 4 * slope - .32 * (p.broad ?? 0));
     const grain = .006 + .071 * substrate ** 2, nManning = .027 + .019 * substrate;
-    const hydraulicDepth = Math.max(.08, (q * nManning / (w * Math.sqrt(Math.max(.00012, slope)))) ** .6);
+    const hydraulicDepth = Math.max(.08, (q * nManning / (w * Math.sqrt(Math.max(.00012, slope)))) ** .6) + (p.lakeDepthM ?? 0);
     const velocityMps = q / (w * hydraulicDepth), shear = WATER_DENSITY * G * hydraulicDepth * slope;
     const receive = receipts.get(i);
     if (receive) { fine += receive.fine; coarse += receive.coarse; incomingKgS += receive.fine + receive.coarse; }
@@ -244,7 +250,7 @@ function route(r, tributaries, field, meetings) {
     const grainMm = lerp(.65, grain * 1000, clamp01(.32 * substrate + .68 * (1 - sandShare)));
     const froude = velocityMps / Math.sqrt(G * hydraulicDepth);
     const rapid = smooth((froude - .22) / .85) * smooth((slope - .0015) / .018) * (.38 + .62 * bankRock);
-    const barSide = bendAt(pts, arc, i);
+    const barSide = p.lakeDepthM ? 0 : bendAt(pts, arc, i);
     const barStrength = clamp01((.75 * depositing + .25 * (p.broad ?? 0)) * (1 - rapid) * (1 - .5 * bankRock));
     p.hydro = { dischargeM3s: q, velocityMps, depthM: hydraulicDepth + pool[i], slope, grainMm, bankRock,
       barSide, barStrength, rapid, fall: fall[i], loadKgS: fine + coarse, capacityKgS: fineCap + coarseCap,
@@ -257,14 +263,18 @@ function route(r, tributaries, field, meetings) {
 /** Mutate completed routed courses once, upstream first. Returns watershed
  * fluxes (kg/s), excluding transfers internal to the network. */
 export function simulateRiverbeds(rivers, field) {
+  return finishPreparation(riverbedSteps(rivers, field));
+}
+
+export function* riverbedSteps(rivers, field) {
   const children = new Map(rivers.map(r => [r.id, []]));
   const meetings = new Map();
   for (const r of rivers) if (children.has(r.joins)) children.get(r.joins).push(r);
   const totals = { suppliedKgS: 0, erodedKgS: 0, depositedKgS: 0, outletKgS: 0, outletDischargeM3s: 0 };
-  function visit(r) {
+  function* visit(r) {
     const donors = children.get(r.id);
-    for (const child of donors) visit(child);
-    route(r, donors, field, meetings);
+    for (const child of donors) yield* visit(child);
+    yield* route(r, donors, field, meetings);
     for (const key of ['suppliedKgS', 'erodedKgS', 'depositedKgS']) totals[key] += r.sediment[key];
   }
   // The river surface meets exactly at the routed confluence. Cut the
@@ -284,7 +294,7 @@ export function simulateRiverbeds(rivers, field) {
     }
   }
   for (const r of rivers) if (!children.has(r.joins)) {
-    visit(r);
+    yield* visit(r);
     connectBeds(r);
     totals.outletKgS += r.sediment.fineOutKgS + r.sediment.coarseOutKgS;
     totals.outletDischargeM3s += r.points.at(-1).hydro.dischargeM3s;

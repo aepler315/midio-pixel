@@ -54,7 +54,7 @@ export class PresentingRenderer {
   }
   getCaptureSource() {
     const source = this._disposed ? null : this.output.getCaptureSource();
-    if (source && (this._directFrame || this._voxelFrame)) return source;
+    if (source && (this._directFrame || this._voxelFrame || this.output.presentation.rangePipeline === 'native')) return source;
     // Recording and export consume the completed hybrid picture (smooth sky,
     // water, mid effects and/or the cinematic cell reconstruction over the
     // pixel frame). Diagnostics can still inspect the native
@@ -153,14 +153,24 @@ export class PresentingRenderer {
     this._releaseDirect();
     if (manager) manager.directFullResolution = false;
     if (range) { range.directTerrainMode = false; range.drawTerrainImage = null; range.drawLegacyTerrain = null; }
-    const hybridSky = typeof manager?.drawHighResolutionSky === 'function';
-    if (manager) manager.highResolutionSky = hybridSky;
-    const waterOverlay = landscape && typeof range.drawWaterForeground === 'function';
+    // Native playback draws the projected sky first, into the scene itself.
+    // The far pass, reflection copy, mid air and near pass then share the
+    // same depth order, including during a two-view crossfade. No second
+    // water render, crest readback, screen-space repaint or capture replay.
+    const native = this.output.presentation.rangePipeline === 'native';
+    const projectedSky = typeof manager?.drawHighResolutionSky === 'function';
+    const hybridSky = !native && projectedSky;
+    if (manager) {
+      manager.highResolutionSky = projectedSky;
+      manager.nativeSky = native;
+    }
+    if (range) range.nativeGrid = native;
+    const waterOverlay = !native && landscape && typeof range.drawWaterForeground === 'function';
     // The crest line (RangeCrest.js) needs the separate output composite too.
-    const crestOverlay = landscape && typeof range.drawCrestForeground === 'function';
+    const crestOverlay = !native && landscape && typeof range.drawCrestForeground === 'function';
     if (range) range.crestOutputSize = crestOverlay ? { width: this.canvas.width, height: this.canvas.height } : null;
     if (range && 'crestEnabled' in range) range.crestEnabled = crestOverlay;
-    const smoothEffects = typeof manager?.drawHighResolutionMidEffects === 'function';
+    const smoothEffects = !native && typeof manager?.drawHighResolutionMidEffects === 'function';
     if (manager) {
       manager.highResolutionMidEffects = smoothEffects;
       manager.midEffectsOutputSize = smoothEffects ? { width: this.canvas.width, height: this.canvas.height } : null;
@@ -169,10 +179,10 @@ export class PresentingRenderer {
     const scene = this.canvasRenderer;
     scene.outputCover = false;
     // Optical effects and HUD draw after the completed Landscape composite.
-    const postEffects = !!manager?.world && typeof scene.drawDeferredPostEffects === 'function';
+    const postEffects = !native && !!manager?.world && typeof scene.drawDeferredPostEffects === 'function';
     scene.deferPostEffects = postEffects;
     this.output.qualityLevel = sim?.perf?.level ?? 0;
-    const separate = hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay;
+    const separate = native || hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay;
     let source = this.output.beginFrame({ separate });
     const fallbackRung = growth ? Math.min(growth.rung, qualityRung, this._growthRungLimit, this._lastGrowthRung) : null;
     if (!source && growth && this.output.diagnostics.frame.reason === 'allocation-denied'
@@ -197,7 +207,7 @@ export class PresentingRenderer {
     if (manager) manager.outputSkyLayer = skyFit ? { stageImage: (stage) => this._skyLayerFor(manager, skyFit, stage) } : null;
     // Scene captures (opening assembly, freeze, highlight reel) take the
     // finished composite, smooth sky and water included.
-    scene.deferSceneCaptures = hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay || preparing;
+    scene.deferSceneCaptures = native || hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay || preparing;
     scene.pixelPolicy = pixelRenderPolicy({ ...this.output.presentation, runtimeGrid: growth ? this.output.grid : null });
     this.inner.presentationPixelated = this.output.presentation.pixelated;
     if (range) { range.pixelated = !!this.output.presentation.pixelated; range.pixelPolicy = scene.pixelPolicy; range.cinematicPixel = cinematicPixel; }
@@ -237,6 +247,11 @@ export class PresentingRenderer {
     const shore = crestOverlay && typeof range.drawShoreForeground === 'function' ? (ctx, fit) => range.drawShoreForeground(ctx, fit) : null;
     const prepare = crestOverlay && typeof range.prepareCrestGrid === 'function' ? (args) => range.prepareCrestGrid(args) : null;
     const result = this.output.finishFrame({ background, water, effects, prepare, crest, shore, terrain });
+    if (native && result?.presented) {
+      this.output.diagnostics.skyResolution = manager?.rangeSkyLayer ? { width: source.width, height: source.height } : null;
+      this.output.diagnostics.surfaceDetail = manager?.freePixelMotion ? 'world-depth' : 'screen';
+      this.output.diagnostics.directTerrain = false;
+    }
     if (growth && result?.presented) this._lastGrowthRung = Math.max(0, this._growthPlan.grids.indexOf(this.output.grid));
     const post = postEffects ? (ctx, fit) => scene.drawDeferredPostEffects(ctx, fit) : null;
     if (result?.presented && post) {

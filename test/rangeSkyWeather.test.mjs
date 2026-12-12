@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BiomeManager } from '../src/world/BiomeManager.js';
 import { LightningFX } from '../src/world/Lightning.js';
-import { RangeSkyRenderer } from '../src/world/alpine/RangeSkyRenderer.js';
+import { RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT } from '../src/world/alpine/RangeSkyRenderer.js';
 import { compileStorm } from '../src/world/alpine/RangeStorm.js';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
 
@@ -112,7 +112,7 @@ test('actual weak/strong scheduled attacks survive the hybrid sky draw and rando
   } finally { sky.dispose(); }
 });
 
-test('already triggered legacy lightning draws on the smooth layer', () => {
+test('already triggered legacy lightning draws on the projected sky grid', () => {
   const manager = managerFixture();
   manager.lightning.strike(45000, 1280, 625);
   const sky = weatherOnly(new RangeSkyRenderer());
@@ -128,12 +128,12 @@ test('hybrid storm banks use bounded density sprites and release their storage',
   const sky = weatherOnly(new RangeSkyRenderer({ residency, makeCanvas: () => {
     const { ctx } = contextFixture(); return { width: 0, height: 0, getContext: () => ctx };
   } }));
-  sky._cloud = () => ({ width: 192, height: 128 });
+  sky._cloud = () => ({ width: CLOUD_WIDTH, height: CLOUD_HEIGHT });
   const { ctx, events } = contextFixture();
   try {
     sky.draw(ctx, snapshot(managerFixture({ amount: 1, flash: .9, flashU: .4, break01: 0, wet01: 1 })));
     assert.ok(events.some(event => event.image), 'storm clouds must render textured density instead of ellipse banks');
-    assert.ok(residency.usedBytes > 0 && residency.usedBytes <= Math.min(residency.budgetBytes, 48 * 192 * 128 * 4));
+    assert.ok(residency.usedBytes > 0 && residency.usedBytes <= Math.min(residency.budgetBytes, 48 * CLOUD_WIDTH * CLOUD_HEIGHT * 4));
   } finally { sky.dispose(); }
   assert.equal(residency.usedBytes, 0);
 });

@@ -1,6 +1,7 @@
 import { cloudUniforms, CLOUD_OCCLUSION_GLSL } from './CloudOcclusion.js';
 import { CINEMATIC_LIGHTING_GLSL } from './CinematicLighting.js';
 import { SUMMIT_LIGHT_GLSL } from './SongprintAtmosphere.js';
+import { TERRAIN_MUSIC_GLSL, CREST_WAKE_GLSL } from './TerrainMusicLight.js';
 import { hexToLinear, RULE_DEFAULTS, validateWaterRules } from './MaterialPackage.js';
 import { GUST_FRONTS, GUST_IDLE_SEC, GUST_SWEEP_SEC } from './Gust.js';
 import { RangeAssetError } from './RangeAssets.js';
@@ -29,7 +30,7 @@ import { FOREST_HASH_GLSL, FOREST_TRAITS_GLSL, INLAND_STAND_GLSL } from './Fores
 import { CROWN_GLSL } from './ForestProfile.js';
 import { HORIZON_GLSL } from './TerrainOcclusion.js';
 import { TERRAIN_LIGHTING_GLSL } from './TerrainLighting.js';
-import { TERRAIN_SURFACE_PIXELS_GLSL } from './TerrainSurfacePixels.js';
+import { TERRAIN_SURFACE_PIXELS_GLSL, TERRAIN_PIGMENT_GLSL } from './TerrainSurfacePixels.js';
 import { INLAND_RIVER_FLOW } from './TerrainPackage.js';
 import { ROCK_SHORE_M, SAND_SHORE_M } from '../terrain/RiverBankAtlas.js';
 
@@ -447,6 +448,8 @@ export const SCENE_FRAG = /* glsl */`
   ${TERRAIN_LIGHTING_GLSL}
   ${CINEMATIC_LIGHTING_GLSL}
   ${SUMMIT_LIGHT_GLSL}
+  ${TERRAIN_MUSIC_GLSL}
+  ${CREST_WAKE_GLSL}
   ${BUILD_OCEAN_GLSL}
   ${OPENING_COVERAGE_GLSL}
   ${MATERIAL_HASH_GLSL}
@@ -479,6 +482,9 @@ export const SCENE_FRAG = /* glsl */`
   // geometric normal; returns the world-space normal offset in .xyz via
   // whiteout blending and the blended B/A in .ba of the second output.
   struct Tri { vec3 dn; float b; float h; };
+  #ifdef PIXEL_MATERIAL_SKIP
+  ${TERRAIN_PIGMENT_GLSL}
+  #endif
   #ifdef FREE_TERRAIN_PIXELS
   uniform float uPixelMotionScale;
   ${TERRAIN_SURFACE_PIXELS_GLSL}
@@ -879,7 +885,7 @@ export const SCENE_FRAG = /* glsl */`
     pixelLand *= 1. - max(channel, gravel);
     #endif
     if (pixelLand > .001 && uWaterOnly < .5 && uDebugMask == 0 && uDiag < .5 && uClipBelow < -1e8) {
-      vec2 shift = terrainPixelOffset(vWorld.xz, waterDx, waterDy, uPixelMotionScale) * pixelLand;
+      vec2 shift = terrainPixelOffset(vWorld.xz, waterDx, waterDy, uPixelMotionScale, dist) * pixelLand;
       // Follow the local relief on cliff-side projections. The normal map
       // moves only the visible shading; habitat, occlusion and depth
       // continue to read the source at the actual fragment.
@@ -1008,6 +1014,24 @@ export const SCENE_FRAG = /* glsl */`
           * placement);
       float habitat = rForestDensity > 0.0 ? clamp(forest / rForestDensity, 0.0, 1.0) : 0.0;
       // Soil and rock share the shaded floor: rock cannot overwrite it later.
+      #if defined(INLAND_RIVER) && defined(PIXEL_MATERIAL_SKIP)
+      // Broad, eroded folds carry the light beyond the last individually
+      // resolved trees. The same field breaks up both treeline and scree.
+      // Fixed world metres and derivative fading keep a low pass stable.
+      vec2 foldXZ = vec2(.81 * vWorld.x + .59 * vWorld.z, .81 * vWorld.z - .59 * vWorld.x);
+      float valley = vnoise12(foldXZ / 510.);
+      float plane = vnoise12(foldXZ / vec2(103., 285.) + vec2(valley * 3., 0.));
+      float resolve = 1. - smoothstep(52., 240., max(length(waterDx), length(waterDy)));
+      float rib = mix(valley, plane, resolve * .82);
+      float shelves = smoothstep(.26, .39, rib) + smoothstep(.56, .64, rib);
+      float bedrock = smoothstep(9., 32., slopeDeg + 11. * (valley - .5));
+      ground = mix(ground, pMoss, .21 * smoothstep(.35, .65, valley) * (1. - alpine));
+      ground *= .79 + .15 * shelves;
+      rockMask = max(rockMask, bedrock * (.42 + .47 * smoothstep(.37, .64, rib)));
+      rockCol *= .65 + .27 * shelves;
+      habitat *= .6 + .4 * smoothstep(.22, .51, rib);
+      snow *= 1. - .26 * bedrock * (1. - smoothstep(.24, .45, rib));
+      #endif
       vec3 openGround = mix(ground, rockCol, rockMask);
       // Average the profile's base occlusion and tip lift from shadeTree.
       vec3 crownLit = forestCol * .78;
@@ -1307,6 +1331,19 @@ export const SCENE_FRAG = /* glsl */`
       lit *= riverCurrentTone(riverPhase.z, 1.0 - smoothstep(.35, 1.2, riverWidth.z));
       #endif
     }
+    // The pulses reach the actual forest floor, gullies and water, and
+    // travel through exactly the same air as the rest of the landscape.
+    float wetLight = paintWaterAmount;
+    #ifdef INLAND_RIVER
+    wetLight = max(wetLight, channel);
+    #endif
+    float ridgeLight = smoothstep(.01, .25, -curv);
+    float valleyLight = max(flowN, smoothstep(.02, .31, curv));
+    float lightFacing = abs(dot(geologicalNormal, V));
+    lit += terrainMusicLight(vWorld.xz, dist, lightFacing, ridgeLight, max(valleyLight, wetLight))
+      * (1. + wetLight * uWaterMusic.z);
+    lit += electricalCrest(vWorld.xz, ridgeLight, 1. - smoothstep(.03, .22, lightFacing))
+      * (1. - wetLight);
     // Aerial perspective, applied once here and nowhere else.
     float heightTerm = exp(-max(0.0, vRenderedWorld.y - uCameraPos.y * 0.25) * uAirHeightFalloff);
     float air = 1.0 - exp(-dist * uAirDensity * (0.35 + 0.65 * heightTerm));
@@ -1318,8 +1355,18 @@ export const SCENE_FRAG = /* glsl */`
     vec3 physical = mix(neutral, tonemap(lit * uExposure), uNarrative.z);
     if (uCinematic.x > .5) physical = cinematicGrade(physical);
     physical = mix(physical, mix(neutral, physical, uNarrative.w), ice.y > .01 ? 1.0 : waterAmount);
+    #if defined(INLAND_RIVER) && defined(PIXEL_MATERIAL_SKIP)
+    // Blue skylight in shaded tributaries, warm reflected light on
+    // sun-facing facets. Keep the water and sky on their own palettes.
+    float lastLight = 1. - smoothstep(.06, .56, abs(uLightDir.y));
+    vec3 ambient = vec3(.018, .021, .043) + lastLight * vec3(.031, .009, .006);
+    float shadeFloor = 1. - smoothstep(.0, .16, dot(physical, vec3(.21, .72, .07)));
+    physical += (ambient * .34 * shadeFloor + vec3(.065, .016, .003) * lastLight
+      * max(0., dot(geologicalNormal, uLightDir))) * (1. - waterAmount);
+    #endif
     vec3 color = mix(uSkyHorizon, physical, uNarrative.x);
-    float mist = mistAmount(uCameraPos, vRenderedWorld) * uNarrative.y;
+    float mistCrown;
+    float mist = mistAmount(uCameraPos, vRenderedWorld, mistCrown) * uNarrative.y;
     if (uCinematic.x > .5) {
       mist = cinematicMistAmount(mist, dist, uMistFill);
       air = cinematicAirAmount(dist, heightTerm, uAirDensity);
@@ -1328,6 +1375,7 @@ export const SCENE_FRAG = /* glsl */`
     vec3 airColor = uAirColor;
     if (uCinematic.x > .5) {
       mistColor = cinematicMistColor(mistColor, uSkyZenith, dist);
+      mistColor = mix(mistColor, uMistColor, mistCrown);
       airColor = cinematicMistColor(airColor, uSkyZenith, dist);
     }
     // Mist glows toward the key light (forward scatter), through the same
@@ -1418,6 +1466,9 @@ export const SCENE_FRAG = /* glsl */`
       * (1.0 - openingSourceCoverage(vUv, uTourEye.w));
     if (sourceEdge > 0.0 && uDebugMask == 0 && uDiag < .5 && uWaterOnly < .5) outputColor = mix(outputColor,
       openingOceanDisplay(vRenderedWorld, cameraPosition, pWater, uSkyHorizon, uAirColor, uAirDensity), sourceEdge);
+    #ifdef PIXEL_MATERIAL_SKIP
+    outputColor = terrainPigment(outputColor, dist);
+    #endif
     outColor = vec4(outputColor, 1.0);
     if (uDiag > 0.5) outColor = vec4(1.0, 0.0, 1.0, 1.0);
   }
@@ -1522,6 +1573,9 @@ export function sceneUniforms(THREE, base) {
     uFarForest: { value: new THREE.Vector4(0, 0, RULE_DEFAULTS.treeScale, 0) },
     uForestSeed: { value: 0 },
     uSummitLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uCrestLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uValleyLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uCrestWake: { value: new THREE.Vector4(0, 0, 0, 0) },
     uSummitFalloff: { value: new THREE.Vector3() },
     uCinematic: { value: new THREE.Vector4(0, 1, .5, .18) },
     uCinematicAir: { value: new THREE.Vector4(1, 1, 0, 0) },

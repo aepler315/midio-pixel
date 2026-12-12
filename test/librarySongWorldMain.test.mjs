@@ -72,6 +72,7 @@ test('a cached timeline waits for initial lyric admission before casting its sum
   resolveLyrics();
   await context.pendingWorldStart.terrainReady;
   assert.deepEqual(planned.lyricSections, data.lyricSections);
+  assert.equal(planned.songRangeWaitMs, 20000, 'a measured route gets time to prepare before playback');
 });
 
 test('a restored recording sends the full print to its landscape and only its skyline to the library', async () => {
@@ -84,7 +85,7 @@ test('a restored recording sends the full print to its landscape and only its sk
   context.offerWorldsThenStart(data, { localTrack: { key: 'test' } });
   await context.pendingWorldStart.terrainReady;
   assert.deepEqual(planned.songprint, songprint);
-  assert.equal(planned.songRangeWaitMs, undefined, 'a cold measured recording uses the ordinary foreground budget');
+  assert.equal(planned.songRangeWaitMs, undefined, 'a skyline without a timeline uses the ordinary foreground budget');
   assert.deepEqual(data.songIdentity.songprint, songprint);
   assert.deepEqual(calls[0].record.songprint, { version: songprint.version, skyline: songprint.skyline });
 });

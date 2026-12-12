@@ -29,7 +29,7 @@ const plannedChecks = ['title final control clearance', 'no video controls', 'or
   'one current-frame PNG and playback/UI recovery'];
 const report = {
   status: 'running', startedAt: new Date().toISOString(), userAgent, scenarios: [],
-  fixture: { audio: 'generated 60-second WAV', world: 'Landscape, rangeRenderer=legacy',
+  fixture: { audio: 'generated 60-second WAV', world: 'Landscape, rangeRenderer=legacy, renderer=canvas',
     platformCapabilityShim: 'showDirectoryPicker unavailable, matching Android Chrome' },
   limits: ['Desktop Chromium with Android UA/viewport emulation; no Android OS or head-unit hardware.',
     'The OS chooser UI, Android download permissions and Range v2 GPU scenery are not covered.'],
@@ -47,20 +47,28 @@ async function state(page) {
     const box = canvas.getBoundingClientRect();
     return { width: canvas.width, height: canvas.height, css: { x: box.x, y: box.y, width: box.width, height: box.height },
       viewport: { width: innerWidth, height: innerHeight }, dpr: devicePixelRatio,
-      fullscreen: !!document.fullscreenElement, paused: s.paused, playing: s.audioEngine.playing,
+      fullscreen: !!document.fullscreenElement, paused: s.paused, playing: s.audioEngine.playing && s.audioEngine.ctx.state === 'running',
       timeMs: s.sim.timeMs, prefs: s.displayPrefs, scaling: s.renderer.output.presentation.scaling,
       frame: s.presentationDiagnostics.frame, integer: canvas.classList.contains('integerPixels') };
   });
 }
 
 async function press(page, selector) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (await page.locator('#hudRight').evaluate(node => node.classList.contains('hud-faded'))) {
-      await page.locator('#stage').click({ position: { x: 4, y: 4 } });
-    }
-    try { await page.locator(selector).click({ timeout: 3000, noWaitAfter: true }); return; }
-    catch (error) { if (attempt === 2) throw error; }
+  // Use device taps, including an independent wake-up tap for a faded HUD.
+  const center = selector => page.evaluate(id => {
+    const node = document.querySelector(id);
+    const box = node.getBoundingClientRect();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, reachable: node.contains(hit), hit: hit?.id, hud: document.getElementById('hudRight').className };
+  }, selector);
+  if (await page.evaluate(() => document.getElementById('hudRight').classList.contains('hud-faded'))) {
+    const point = await center('#stage');
+    await page.touchscreen.tap(point.x, point.y);
   }
+  const point = await center(selector);
+  assert.ok(point.reachable, selector + ' must be reachable by touch ' + JSON.stringify(point));
+  await page.touchscreen.tap(point.x, point.y);
 }
 
 async function check(row, name, work) {
@@ -110,13 +118,19 @@ async function exercise(browser, url, audio, scenario) {
     return request.origin === url || ['data:', 'blob:'].includes(request.protocol) ? route.continue() : route.abort();
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(25_000);
   page.on('pageerror', error => row.errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') row.errors.push(message.text()); });
   const downloads = [];
   page.on('download', download => downloads.push(download));
   try {
-    await page.goto(withLegacyRange(url), { waitUntil: 'domcontentloaded' });
+    const target = new URL(withLegacyRange(url));
+    target.searchParams.set('fpsCap', '30');
+    // Changing the tour in Settings requests a 3D presentation, even on a
+    // painted fixture. Select authored rails before the scene is constructed.
+    target.searchParams.set('rangeTour', 'off');
+    target.searchParams.set('renderer', 'canvas'); // Transport and picker, no WebGL post-effects.
+    await page.goto(target.href, { waitUntil: 'domcontentloaded' });
     await page.locator('#titleSettings > summary').click();
     await page.locator('#graphicsTroubleshooting > summary').click();
     await check(row, 'title final control clearance', async () => {
@@ -138,9 +152,11 @@ async function exercise(browser, url, audio, scenario) {
     await check(row, 'no video controls', () => noVideoControls(page));
     if (await page.locator('#lyricGroundingBtn').getAttribute('aria-pressed') === 'true') await page.locator('#lyricGroundingBtn').click();
     await page.locator('#display-pixelGrid').selectOption('classic');
+    await page.locator('#display-buildPixelDetail').uncheck();
     await page.locator('#display-scaling').selectOption('integer');
-    await page.locator('#stageFps').selectOption('30');
-    if (await page.locator('#range-tour-toggle').isChecked()) await page.locator('#range-tour-toggle').uncheck();
+    assert.equal(await page.evaluate(() => window.__SMW.settings.settings.find(s => s.id === 'fpsCap').value), 30);
+    assert.equal(await page.locator('#range-tour-toggle').isChecked(), false);
+    await page.locator('#titleSettings').evaluate(el => { el.open = false; });
     await check(row, 'ordinary multi-file library chooser', async () => {
       const [chooser] = await Promise.all([
         page.waitForEvent('filechooser'),
@@ -164,9 +180,11 @@ async function exercise(browser, url, audio, scenario) {
     // The library song starts straight in Landscape once analysed.
     await page.waitForFunction(() => window.__SMW?.audioEngine?.playing && !window.__SMW.playbackPreparing
       && window.__SMW.presentationDiagnostics?.frame?.presented, null, { timeout: 120_000 });
+    assert.equal(await page.evaluate(() => window.__SMW.rangeRenderer), 'legacy', 'use the painted test scene');
     await noVideoControls(page);
     await press(page, '#pauseBtn');
-    await page.waitForFunction(() => window.__SMW.paused && !window.__SMW.audioEngine.playing);
+    // Pause suspends the Web Audio clock without detaching the source.
+    await page.waitForFunction(() => window.__SMW.paused && window.__SMW.audioEngine.ctx.state === 'suspended');
     const before = await state(page);
     assert.equal(before.fullscreen, false);
     assert.equal(before.prefs.scaling, 'integer');
@@ -207,7 +225,7 @@ async function exercise(browser, url, audio, scenario) {
       return current;
     });
     await press(page, '#pauseBtn');
-    await page.waitForFunction(() => !window.__SMW.paused && window.__SMW.audioEngine.playing);
+    await page.waitForFunction(() => !window.__SMW.paused && window.__SMW.audioEngine.playing && window.__SMW.audioEngine.ctx.state === 'running');
     await check(row, 'one current-frame PNG and playback/UI recovery', async () => {
       const prior = await state(page);
       assert.equal(await page.locator('#snapshotBtn').getAttribute('aria-label'), 'Save the current frame as a PNG');
@@ -216,7 +234,7 @@ async function exercise(browser, url, audio, scenario) {
         press(page, '#snapshotBtn'),
       ]);
       await page.waitForFunction(() => document.getElementById('snapshotBtn').getAttribute('aria-busy') === 'false'
-        && !document.getElementById('snapshotBtn').disabled && !window.__SMW.paused && window.__SMW.audioEngine.playing);
+        && !document.getElementById('snapshotBtn').disabled && !window.__SMW.paused && window.__SMW.audioEngine.playing && window.__SMW.audioEngine.ctx.state === 'running');
       const filename = download.suggestedFilename();
       assert.match(filename, /^midio_\d{8}_classic\.png$/);
       const saved = path.join(out, `${row.id}-${filename}`);
@@ -249,13 +267,14 @@ async function exercise(browser, url, audio, scenario) {
       await press(page, '#pauseBtn');
       await page.waitForFunction(() => window.__SMW.paused);
       await press(page, '#pauseBtn');
-      await page.waitForFunction(() => !window.__SMW.paused && window.__SMW.audioEngine.playing);
+      await page.waitForFunction(() => !window.__SMW.paused && window.__SMW.audioEngine.playing && window.__SMW.audioEngine.ctx.state === 'running');
       assert.equal(await page.locator('#errorBanner:not(.hidden)').count(), 0, 'snapshot must not leave an error banner');
       return { filename, size: pngSize(bytes), downloads: downloads.length, pixels, recovered: current };
     });
     row.status = 'passed';
   } catch (error) {
     row.status = 'failed'; row.error = error.stack || error.message;
+    console.error(row.id, row.error);
     for (const name of plannedChecks) if (!row.checks.some(check => check.name === name)) row.checks.push({ name, status: 'unverified' });
     try { await page.screenshot({ path: path.join(out, `${row.id}-failure.png`), timeout: 3000 }); } catch { /* evidence is best effort */ }
   } finally {
@@ -273,7 +292,7 @@ try {
     playwrightChromiumExists: existsSync(chromium.executablePath()) };
   try {
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), timeout: 15_000,
-      args: ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+      args: ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   } catch (error) {
     report.status = 'unavailable'; report.browser.error = error.message;
     report.unverified = scenarios.map(({ id }) => ({ id, checks: plannedChecks }));

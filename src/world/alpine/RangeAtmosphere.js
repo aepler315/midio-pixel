@@ -4,6 +4,7 @@
 // upstream instead of raising a camera-relative water plane. Heard time alone
 // controls motion, so pause and seek reconstruct the same air.
 import { sampleMistFlow } from './MistFlow.js';
+import { WIND_DIR } from './ForestWind.js';
 
 export const MIST_SAMPLES = 6;
 export const MIST_NOISE_M = 900;
@@ -18,9 +19,9 @@ export const MIST_DRIFT = Object.freeze([
 /** Kept as the legacy density reference; banks amplify the ordinary density
  * locally rather than increasing the whole valley's atmospheric density. */
 export const SEA_DENSITY = 1.5e-3;
-export const MIST_BANK_GAIN = 7.5;
-export const MIST_BANK_HEIGHT_MIN_M = 78;
-export const MIST_BANK_HEIGHT_MAX_M = 135;
+export const MIST_BANK_GAIN = 13;
+export const MIST_BANK_HEIGHT_MIN_M = 48;
+export const MIST_BANK_HEIGHT_MAX_M = 192;
 export const MIST_FLOW_SPEED_MPS = 18;
 export const MIST_BANK_SPACING_M = 820;
 export const MIST_EMITTER_PATH_M = 7000;
@@ -52,12 +53,19 @@ function vnoise(x, y) {
 }
 /** Each octave's drift offset (m) at heard time t: [[x, z] x 3]. The
  *  shaders receive these as uMistDrift, so both sides read one value. */
-export function mistDrift(tSec) {
+export function mistDrift(tSec, { seed = 0, windM = 0 } = {}, out = [[0, 0], [0, 0], [0, 0]]) {
   const t = Number.isFinite(tSec) ? tSec : 0;
-  return MIST_DRIFT.map(({ v, a, p, ph }) => [
-    v[0] * t + a[0] * Math.sin(t / p[0] + ph[0]),
-    v[1] * t + a[1] * Math.sin(t / p[1] + ph[1]),
-  ]);
+  // We add this offset to the lookup coordinates, so subtract the wind
+  // displacement. Gusts bend the banks without changing the entire past
+  // trajectory when the squall gains strength late in a recording.
+  const x = hash21(seed, 0) * MIST_NOISE_M * 5 - WIND_DIR[0] * windM;
+  const z = hash21(0, seed) * MIST_NOISE_M * 5 - WIND_DIR[1] * windM;
+  for (let i = 0; i < MIST_DRIFT.length; i++) {
+    const { v, a, p, ph } = MIST_DRIFT[i];
+    out[i][0] = x - v[0] * t + a[0] * Math.sin(t / p[0] + ph[0]);
+    out[i][1] = z - v[1] * t + a[1] * Math.sin(t / p[1] + ph[1]);
+  }
+  return out;
 }
 
 /** What an unresolved octave contributes: slightly above the noise's mean
@@ -96,8 +104,11 @@ export function meanLayer(y0, y1, { baseM, heightM }) {
 }
 
 /** Phase moves toward increasing drainage distance: along the valley uphill. */
-export function mistBankPulse(upstreamM, tSec = 0) {
-  return .5 + .5 * Math.sin((upstreamM - MIST_FLOW_SPEED_MPS * tSec) / MIST_BANK_SPACING_M * Math.PI * 2);
+export function mistBankPulse(upstreamM, tSec = 0, distanceM = 0) {
+  // A continental atlas has only 256 distance codes. Give each wave at
+  // least six codes to keep a one-byte change from reversing the phase.
+  const spacing = Math.max(MIST_BANK_SPACING_M, distanceM / 40);
+  return .5 + .5 * Math.sin((upstreamM - MIST_FLOW_SPEED_MPS * tSec) / spacing * Math.PI * 2);
 }
 
 function flowAt(x, z, m, mask) {
@@ -127,17 +138,22 @@ function bankHeightMean(y0, y1, ground, top) {
 function localBank(p, m, mask, f, y0 = p[1], y1 = p[1]) {
   const fill = unit(m.fill);
   if (!(fill > 0) || !(f.valid01 > 0)) return 0;
-  const valley = smoothstep(.18, .7, f.valley01);
+  const inversion = smoothstep(.32, .94, fill);
+  const valley = smoothstep(.18, .7 - .18 * inversion, f.valley01);
   const front = fill * 1.24 - .12;
   const arrival = 1 - smoothstep(front - .12, front + .12, f.upstreamM / Math.max(1, f.distanceM));
   const formation = fill * smoothstep(0, .18, fill) * arrival;
-  const pulse = mistBankPulse(f.upstreamM, m.tSec ?? 0);
-  const top = MIST_BANK_HEIGHT_MIN_M + (MIST_BANK_HEIGHT_MAX_M - MIST_BANK_HEIGHT_MIN_M) * (.55 * mask + .45 * pulse);
+  const pulse = mistBankPulse(f.upstreamM, m.tSec ?? 0, f.distanceM);
+  const billow = .6 * mask + .4 * pulse;
+  // Sheltered banks coalesce at the inversion. Edges creep up the flanks
+  // but stay shallower, leaving the ridgelines clear.
+  const pool = inversion * smoothstep(.18, .82, f.valley01);
+  const top = mix(MIST_BANK_HEIGHT_MIN_M + 56 * billow, MIST_BANK_HEIGHT_MAX_M - 68 * (1 - billow), pool);
   // The support foot sits below encoded ground so byte precision cannot
   // punch holes in the visible floor. Integrating each segment's height
   // profile also keeps the shallow bank visible at low ray sample counts.
   const height = bankHeightMean(y0, y1, f.groundM, top);
-  return f.valid01 * valley * formation * height * (.14 + .86 * mask) * (.68 + .32 * pulse);
+  return f.valid01 * valley * formation * height * mix(.14 + .86 * mask, .6 + .4 * mask, pool) * (.8 + .2 * pulse);
 }
 
 function mistPocketDensity(x, z, pocket) {
@@ -151,7 +167,7 @@ function mistPocketDensity(x, z, pocket) {
 export function mistLocalOccupancy(p, m = {}) {
   if (!(m.fill > 0) || !(m.density > 0)) return 0;
   const q = typeof p === 'number' ? [0, p, 0] : p;
-  const mask = maskAt(q[0], q[2], mistDrift(m.tSec ?? 0));
+  const mask = maskAt(q[0], q[2], mistDrift(m.tSec ?? 0, m));
   return localBank(q, m, mask, flowAt(q[0], q[2], m, mask)) * (1 - Math.exp(-m.density * MIST_EMITTER_PATH_M))
     * mistPocketDensity(q[0], q[2], m.songprintPocket);
 }
@@ -162,7 +178,7 @@ export function mistAmount(cam, p, m = {}) {
   const { density = 0, baseM = 0, heightM = 220, tSec = 0, steps = MIST_SAMPLES } = m;
   if (!(density > 0)) return 0;
   const nf = Math.max(1, Math.min(MIST_SAMPLES, Number.isFinite(steps) ? steps : MIST_SAMPLES));
-  const n0 = Math.floor(nf), fr = nf - n0, drift = mistDrift(tSec);
+  const n0 = Math.floor(nf), fr = nf - n0, drift = mistDrift(tSec, m);
   const layer = meanLayer(cam[1], p[1], { baseM, heightM });
   let banks = mistBanks(cam, p, n0, drift, { ...m, baseM, heightM }, layer);
   if (fr > 1e-3) banks = mix(banks, mistBanks(cam, p, n0 + 1, drift, { ...m, baseM, heightM }, layer), fr);
@@ -175,7 +191,7 @@ export function seaSubmersion(p, m) { return mistLocalOccupancy(p, m); }
 
 function mistBanks(cam, p, n, drift, m, mean) {
   const dx = p[0] - cam[0], dy = p[1] - cam[1], dz = p[2] - cam[2];
-  const spacing = Math.hypot(dx, dz) / n;
+  const horizontalM = Math.hypot(dx, dz), spacing = horizontalM / n;
   let wm = 0, ws = 0, mm = 0, banks = 0, weights = 0;
   const samples = [];
   for (let i = 0; i < n; i++) {
@@ -206,17 +222,24 @@ function mistBanks(cam, p, n, drift, m, mean) {
     const y1 = cam[1] + dy * t1 - a.f.groundM - slope * (t1 - a.t);
     banks += a.w * localBank(a.q, m, a.mask, { ...a.f, groundM: 0 }, y0, y1);
   }
-  return mean * (ws > 1e-6 ? wm / ws : mm / n) + MIST_BANK_GAIN * banks / weights;
+  // Dry climates still trap moisture at the channel. The ordinary haze
+  // above the inversion keeps its dry extinction coefficient.
+  const gain = MIST_BANK_GAIN * (1 + smoothstep(.32, .94, m.fill || 0) * (1 - smoothstep(176, 256, m.heightM)));
+  // Keep a short sightline into the trees during a low pass. Long views
+  // across the valley retain the full inversion above the river.
+  const contrast = .42 + .58 * smoothstep(160, 1400, horizontalM);
+  return mean * (ws > 1e-6 ? wm / ws : mm / n) + gain * contrast * banks / weights;
 }
 
 /** Formation follows the quiet-passage envelope independently of the camera.
  * The source height and drainage field stay fixed while it moves. */
 export function mistParams({ rules = {}, waterLevelM = null, heightRange = [0, 1000], tSec = 0, calm01 = 0, sea01 = 0,
-  flow = null, riseSink = 0, riseBaseM = 0 } = {}) {
+  flow = null, riseSink = 0, riseBaseM = 0, seed = 0, storm = null, windGust01 = 0 } = {}) {
   const wet = Math.max(0, Math.min(1, rules.wetness ?? .5));
   const base = Number.isFinite(waterLevelM) ? waterLevelM : heightRange[0] + .08 * (heightRange[1] - heightRange[0]);
   return {
     density: 3.2e-4 * wet * (.8 + .4 * unit(calm01)),
+    seed, windM: 64 * unit(storm?.amount) + 24 * unit(windGust01),
     baseM: base - unit(riseSink) * (base - riseBaseM), heightM: 160 + 160 * wet, tSec, fill: unit(sea01), flow, riseSink: unit(riseSink), riseBaseM,
   };
 }
@@ -356,8 +379,9 @@ export const MIST_GLSL = /* glsl */`
     }
     return f;
   }
-  float mistBankPulse(float upstreamM) {
-    return 0.5 + 0.5 * sin((upstreamM - ${MIST_FLOW_SPEED_MPS.toFixed(1)} * uMistTime) / ${MIST_BANK_SPACING_M.toFixed(1)} * 6.28318530718);
+  float mistBankPulse(float upstreamM, float distanceM) {
+    float spacing = max(${MIST_BANK_SPACING_M.toFixed(1)}, distanceM / 40.0);
+    return 0.5 + 0.5 * sin((upstreamM - ${MIST_FLOW_SPEED_MPS.toFixed(1)} * uMistTime) / spacing * 6.28318530718);
   }
   float mistSmoothInt(float lo, float hi, float x) {
     if (x <= lo) return 0.0;
@@ -377,19 +401,25 @@ export const MIST_GLSL = /* glsl */`
     }
     return clamp((mistHeightInt(h.y, top) - mistHeightInt(h.x, top)) / (h.y - h.x), 0.0, 1.0);
   }
-  float mistLocalBank(float mask, vec4 f, vec2 ys) {
+  float mistLocalBank(float mask, vec4 f, vec2 ys, out float billow) {
+    float inversion = smoothstep(0.32, 0.94, uMistFill);
+    float valley = smoothstep(0.18, 0.7 - 0.18 * inversion, f.g);
     float front = uMistFill * 1.24 - 0.12;
     float arrival = 1.0 - smoothstep(front - 0.12, front + 0.12, f.b);
     float formation = uMistFill * smoothstep(0.0, 0.18, uMistFill) * arrival;
     float distanceM = uMistFlowOn > 0.5 ? max(1.0, uMistFlowDistanceM) : ${MIST_BANK_SPACING_M.toFixed(1)};
-    float pulse = mistBankPulse(f.b * distanceM);
-    float top = ${MIST_BANK_HEIGHT_MIN_M.toFixed(1)} + ${(MIST_BANK_HEIGHT_MAX_M - MIST_BANK_HEIGHT_MIN_M).toFixed(1)} * (0.55 * mask + 0.45 * pulse);
+    float pulse = mistBankPulse(f.b * distanceM, distanceM);
+    billow = 0.6 * mask + 0.4 * pulse;
+    float pool = inversion * smoothstep(0.18, 0.82, f.g);
+    float top = mix(${MIST_BANK_HEIGHT_MIN_M.toFixed(1)} + 56.0 * billow, ${MIST_BANK_HEIGHT_MAX_M.toFixed(1)} - 68.0 * (1.0 - billow), pool);
     float height = mistHeightMean(ys, f.r, top);
-    return f.a * smoothstep(0.18, 0.7, f.g) * formation * height * (0.14 + 0.86 * mask) * (0.68 + 0.32 * pulse);
+    return f.a * valley * formation * height * mix(0.14 + 0.86 * mask, 0.6 + 0.4 * mask, pool) * (0.8 + 0.2 * pulse);
   }
-  float mistBanks(vec3 cam, vec3 d, float n) {
+  float mistBanks(vec3 cam, vec3 d, float n, out float litBanks) {
     float wm = 0.0, ws = 0.0, mm = 0.0, banks = 0.0, weights = 0.0;
-    float spacing = length(d.xz) / n;
+    litBanks = 0.0;
+    float horizontalM = length(d.xz);
+    float spacing = horizontalM / n;
     vec4 flows[${MIST_SAMPLES}];
     float masks[${MIST_SAMPLES}], times[${MIST_SAMPLES}];
     for (int i = 0; i < ${MIST_SAMPLES}; i++) {
@@ -423,24 +453,44 @@ export const MIST_GLSL = /* glsl */`
       vec2 ys = cam.y + d.y * t - ground;
       vec4 f = flows[i]; f.r = 0.0;
       float w = 2.0 * (1.0 - (float(i) + 0.5) / n);
-      banks += w * mistLocalBank(masks[i], f, ys);
+      float billow;
+      float bank = w * mistLocalBank(masks[i], f, ys, billow);
+      banks += bank;
+      litBanks += bank * (0.44 + 0.56 * billow);
     }
-    return mistMeanLayer(cam.y, cam.y + d.y) * (ws > 1e-6 ? wm / ws : mm / n) + ${MIST_BANK_GAIN.toFixed(1)} * banks / weights;
+    float gain = ${MIST_BANK_GAIN.toFixed(1)} * (1.0 + smoothstep(0.32, 0.94, uMistFill) * (1.0 - smoothstep(176.0, 256.0, uMistHeight)));
+    gain *= 0.42 + 0.58 * smoothstep(160.0, 1400.0, horizontalM);
+    litBanks *= gain / weights;
+    return mistMeanLayer(cam.y, cam.y + d.y) * (ws > 1e-6 ? wm / ws : mm / n) + gain * banks / weights;
   }
-  float mistAmount(vec3 cam, vec3 p) {
+  float mistAmount(vec3 cam, vec3 p, out float crown) {
+    crown = 0.0;
     if (uMistDensity <= 0.0) return 0.0;
     vec3 d = p - cam;
     float nf = clamp(uMistSteps, 1.0, ${MIST_SAMPLES.toFixed(1)});
     float n0 = floor(nf), fr = nf - n0;
-    float banks = mistBanks(cam, d, n0);
-    if (fr > 1e-3) banks = mix(banks, mistBanks(cam, d, n0 + 1.0), fr);
+    float litBanks;
+    float banks = mistBanks(cam, d, n0, litBanks);
+    if (fr > 1e-3) {
+      float litNext;
+      banks = mix(banks, mistBanks(cam, d, n0 + 1.0, litNext), fr);
+      litBanks = mix(litBanks, litNext, fr);
+    }
+    // Recover just the light caught by the formed banks. The ordinary
+    // atmosphere above them retains the dark near-field cinematic grade.
+    crown = smoothstep(0.2, 0.88, uMistFill) * litBanks / max(1e-5, banks);
     float od = uMistDensity * length(d) * banks;
     return 1.0 - exp(-od);
+  }
+  float mistAmount(vec3 cam, vec3 p) {
+    float crown;
+    return mistAmount(cam, p, crown);
   }
   float mistSubmersion(vec3 p) {
     if (uMistFill <= 0.0 || uMistDensity <= 0.0) return 0.0;
     float mask = mistMaskAt(p.xz, 0.0);
-    return mistLocalBank(mask, mistFlowAt(p.xz, mask), vec2(p.y)) * (1.0 - exp(-uMistDensity * ${MIST_EMITTER_PATH_M.toFixed(1)}))
+    float billow;
+    return mistLocalBank(mask, mistFlowAt(p.xz, mask), vec2(p.y), billow) * (1.0 - exp(-uMistDensity * ${MIST_EMITTER_PATH_M.toFixed(1)}))
       * mistPocketDensity(p.xz);
   }
   // Bank shading is volumetric: never project a colour onto a global top.

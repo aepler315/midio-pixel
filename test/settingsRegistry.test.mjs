@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  SETTINGS, SECTIONS, TIERS, LIFECYCLES, RETIRED_PARAMS, SETTINGS_STORAGE_KEY, isMenuSetting,
+  SETTINGS, SECTIONS, defaultValue, TIERS, LIFECYCLES, RETIRED_PARAMS, SETTINGS_STORAGE_KEY, isMenuSetting,
   resolveSettings, normalizeValue, parseUrlValue, settingDefinition, shareUrl, disabledReason, urlSettingValue,
 } from '../src/config/settingsRegistry.js';
 import { SettingsStore, settingValue, configureSettings, explainSetting } from '../src/config/appSettings.js';
@@ -34,7 +34,7 @@ test('every definition is well formed', () => {
     assert.ok(['saved', 'url', 'none'].includes(def.persist), `${def.id} persist`);
     if (def.persist === 'saved') assert.ok(def.storage?.read && def.storage?.write, `${def.id} storage adapter`);
     if (def.ui !== false) assert.ok(sections.has(def.section), `${def.id} section`);
-    assert.notEqual(normalizeValue(def, def.default), undefined, `${def.id} default must validate`);
+    assert.notEqual(normalizeValue(def, defaultValue(def)), undefined, `${def.id} default must validate`);
     for (const req of def.requires) assert.ok(ids.has(req.id) || SETTINGS.some(d => d.id === req.id), `${def.id} requires ${req.id}`);
     assert.ok(!RETIRED_PARAMS[def.url], `${def.url} is both live and retired`);
   }
@@ -43,11 +43,11 @@ test('every definition is well formed', () => {
 test('the Settings menu offers basic presentation settings, including both Songprint controls', () => {
   const menu = SETTINGS.filter(isMenuSetting);
   assert.deepEqual(menu.map(def => def.id), [
-    'pixelGrid', 'buildPixelDetail', 'pixelMotion', 'scaling', 'cameraStudioEnabled', 'mp4Resolution', 'mp4Fps',
+    'pixelGrid', 'buildPixelDetail', 'pixelMotion', 'scaling', 'cameraStudioEnabled',
     'rangeTour', 'rangePace', 'songprintLandscape', 'songprintAtmosphere', 'songVisualization',
     'songprintEffect', 'songprintSweepPeriod', 'songprintAudioResponse', 'songprintEntities', 'shuffle', 'continuous', 'lyrics', 'btLatency',
   ]);
-  assert.equal(SETTINGS.length - menu.length, 48, 'every other definition stays registered but hidden');
+  assert.equal(SETTINGS.length - menu.length, 49, 'every other definition stays registered but hidden');
   for (const def of menu) {
     assert.equal(def.tier, 'basic', def.id);
     const songprint = ['songprintLandscape', 'songprintAtmosphere'].includes(def.id);
@@ -70,7 +70,7 @@ test('defaults resolve with no URL and no storage', () => {
   const { entries, unknown, retired } = resolveSettings();
   for (const def of SETTINGS) {
     assert.equal(entries[def.id].source, 'default');
-    assert.deepEqual(entries[def.id].value, def.default);
+    assert.deepEqual(entries[def.id].value, defaultValue(def));
   }
   assert.deepEqual(unknown, []);
   assert.deepEqual(retired, []);
@@ -234,7 +234,7 @@ test('dependencies disable settings with a reason', () => {
   const flat = Object.fromEntries(Object.values(values).map(e => [e.id, e.value]));
   assert.match(disabledReason(settingDefinition('rangeMsaa'), flat), /3D landscape renderer/);
   assert.equal(disabledReason(settingDefinition('pixelGrid'), flat), null);
-  assert.match(disabledReason(settingDefinition('buildPixelDetail'), { ...flat, directTerrain: true }), /terrain-only/);
+  assert.equal(disabledReason(settingDefinition('buildPixelDetail'), { ...flat, directTerrain: true }), null);
   assert.equal(disabledReason(settingDefinition('pixelMotion'), { ...flat, directTerrain: true }), null);
   assert.match(disabledReason(settingDefinition('pixelMotion'), { ...flat, voxelRange: true }), /voxel/);
   assert.match(disabledReason(settingDefinition('rangeView'), { ...flat, rangeRenderer: 'v2', rangeTour: 'tetons' }), /Teton/);

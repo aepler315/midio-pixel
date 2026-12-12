@@ -74,65 +74,65 @@
     {
       "id": "classic-0",
       "png": "classic-0.png",
-      "sha256": "6148620a6f9d6ab722bc43b32b3f38a84f5823400c12f7498651abdf26aebfd2",
+      "sha256": "ca6a57c93b25b3401f11dee360c4cd98c686407372bab73a77b6cdbc3733d76b",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-45000",
       "png": "classic-45000.png",
-      "sha256": "7856de3770d2075a0e93b7d88f7a1284877a77bb2117ca1e62fb6889e73b62eb",
+      "sha256": "1edbdd87b99530a0790c7be8bff2e3d27b992eb0347244a1c2b031f68ef512ed",
       "width": 640,
       "height": 360
     },
     {
       "id": "classic-85000",
       "png": "classic-85000.png",
-      "sha256": "3d8a8994e787e3c6f3482144f9575690f7b733315c1646930e3755503344c7d7",
+      "sha256": "0b4dccd87aec38413755dd3a736bc7c94ce45e3fee2cf67515eba116b7badae2",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-0",
       "png": "detailed-0.png",
-      "sha256": "803771a82cec019ebfe07fb2f028f80af495a2e0da6d65173002fd3230fa3e0b",
+      "sha256": "237d7103d66b9c4b956c5057ab4f8d836654cc9376c80b2363c3f3fe1e8f240f",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-45000",
       "png": "detailed-45000.png",
-      "sha256": "bf0007772569f77e1f1cabde11add5c55b67e464a794df80311b7929e5c05230",
+      "sha256": "317761e343334c6480fc816a9e2fc730c560cda93678270717f406ea98691600",
       "width": 640,
       "height": 360
     },
     {
       "id": "detailed-85000",
       "png": "detailed-85000.png",
-      "sha256": "92921a3897b2401c3e1e60a6d318c845c4e54be92fc8476bbfa2bfca4664d3b9",
+      "sha256": "b7cd979b20a9b94df6d45c921c829c0c353e2c8a9119144b824292be86919f76",
       "width": 640,
       "height": 360
     },
     {
       "id": "half-rise-45000",
       "png": "half-rise-45000.png",
-      "sha256": "adb65638b1e24e1824f24fb28becc41ae166618353701b28a5dc6a0d6cfadd07",
+      "sha256": "fc010d6d3ea693515ecffa51ab40e0fb98786d2eda74b7a7c9c76b860450b393",
       "width": 640,
       "height": 360
     },
     {
       "id": "weather-q3-54000",
       "png": "weather-q3-54000.png",
-      "sha256": "304508c1b6e3e808633732c73b0de5753e3faf14eb94625ce07d814f4a43af0e",
+      "sha256": "ef5a51cc49b449230e81fd1d6b44a66e744e2a5e17976ca6c364f2924e9cade2",
       "width": 640,
       "height": 360
     }
   ],
   "source": {
-    "commit": "2a82c783211f907153ad4e984f37ba8a705a1119",
-    "branch": "",
+    "commit": "24904fca03b94d64cb40889d26d9ccb37a070d76",
+    "branch": "codex/midio-pixel-wilderness",
     "dirty": "",
-    "digest": "f2436f6cfac8540b4ee2f0d79347be36107b6b2b5fb834a2ed1f37d9282411f6"
+    "digest": "3fc88f28930b75e2bdcf3245b9668ade4a228926b4264b7b962edb29220eb645"
   },
   "scope": "Fixed-clock software WebGL export; technical references, no artistic, live-motion, GPU-time or JOYING certification.",
   "browserVersion": "158.0.8127.36",
@@ -140,9 +140,9 @@
   "audioSha256": "c0160a5c95669def70cfe43feeca1c06b81117cf01f2b4e43d59f1ef59e02297",
   "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
   "approval": {
-    "reviewer": "Ashton Epler (owner approval); technical inspection by Claude",
-    "reason": "Owner approved the frames from PR #174 CI run 48670765054 (Chromium 158, SwiftShader, identical controls and audio fixture) after the analysis-v5 change. The images and baseline report were inspected side by side: classic-0 and detailed-0 pass the earlier tolerances unchanged. The six later views keep both terrain grids, mountain silhouettes, lake reflections, moon, half-rise state and weather. They differ in mood colour (warmer at 85 s, paler at 45 s), lighter cloud cover and a lower range at 45 s. All three follow from the new key timeline, mood score and section timing; no renderer code changed. The owner approved replacing the baseline on the PR; owner artistic verdict remains unreviewed.",
-    "at": "2026-12-10T23:54:42.953Z",
+    "reviewer": "Codex with independent technical frame review",
+    "reason": "Reviewed all eight images against the #174 controls, fixture and old captures. At 0 s both grids show a moonlit skyline and a pixel title after correcting an empty crop. At 45 s the ridges rise through low mist with lake glints, including the half-rise control. At 54 s the reduced weather budget preserves the shore. At 85 s the rose sky and crescent separate dark silhouettes. The former hybrid sky, opaque title and timing-based identity are intentionally gone. All eight new PNGs reproduced byte-for-byte. Technical reference only, pending owner art review.",
+    "at": "2026-12-12T02:57:40.998Z",
     "kind": "inspected-images",
     "artisticVerdict": "unreviewed"
   }

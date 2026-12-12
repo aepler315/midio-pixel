@@ -1,9 +1,9 @@
 // Renders buildDemoSong()'s timeline to PCM, so a peak in the waveform at
 // tMs is a kick from the score.
 // Deterministic (seeded noise) so tests can pin energy at known onsets.
-import { Role, GM_DRUM } from '../core/NoteEvent.js';
-import { Lane } from '../core/Casting.js';
-import { mulberry32 } from '../utils/math.js';
+import { Role, GM_DRUM } from '../../src/core/NoteEvent.js';
+import { Lane } from '../../src/core/Casting.js';
+import { mulberry32 } from '../../src/utils/math.js';
 
 export const DEMO_SAMPLE_RATE = 44100;
 
@@ -21,7 +21,7 @@ function envExp(t, decay) {
 }
 
 /**
- * @param {ReturnType<typeof import('../core/DemoSong.js').buildDemoSong>} song
+ * @param {ReturnType<typeof import('./DemoSong.js').buildDemoSong>} song
  * @param {{sampleRate?: number, stereo?: boolean}} [opts]
  * @returns {{sampleRate:number, channels:number, length:number, left:Float32Array, right:Float32Array}}
  */

@@ -34,6 +34,7 @@ export const CAMERA_ACCENT = Object.freeze({
 export const CAMERA_MOVES = Object.freeze({
   limits: Object.freeze({ dolly: [-.08, .1], yaw: [-.045, .045], crane: [0, .04], truck: [-.018, .018] }),
   establishDolly: Object.freeze([.015, .04]),
+  catalogDolly: Object.freeze([.038, .064]),
   pushDolly: Object.freeze([.035, .08]),
   settleDolly: Object.freeze([.01, -.03]),
   revealDolly: Object.freeze([-.01, -.06]),

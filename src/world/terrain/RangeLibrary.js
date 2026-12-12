@@ -22,6 +22,7 @@ import MASSIF_CATALOG from './massifCatalogData.js';
 import SCENE_CATALOG from './sceneCatalogData.js';
 import { songprintLandmarks } from '../alpine/BuildFocus.js';
 import { inlandRailCamera, songprintComposition, songprintRailStations } from '../alpine/SongprintViewpoints.js';
+import { prepareInlandFlight } from '../alpine/InlandFlight.js';
 import { songRangeView, loadSongRangeStage, stageRiseSlots } from '../alpine/StageAssembly.js';
 import { loadTerrainPackage, sha256Hex } from '../alpine/RangeAssets.js';
 import { dualSummitsRequested, planDualSummitsScene, dualSummitsSceneMetadata, DUAL_SUMMITS_SIGNATURE,
@@ -82,6 +83,7 @@ export async function songRangeChoice(profile, seed, scenery, { search, fetchImp
         const landmarks = songprintLandmarks(stage.data, framed);
         viewpoints = { camera, songprintLandmarks: landmarks, songprintComposition: composition,
           songprintRailStations: songprintRailStations(stage.data, framed, landmarks, composition) };
+        await prepareInlandFlight(stage.data, { ...framed, songprintComposition: composition });
         stageViewpoints.set(stage.data, viewpoints);
       }
       view = { ...view, ...viewpoints };

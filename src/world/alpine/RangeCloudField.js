@@ -73,6 +73,19 @@ function sprite(c, world, widthM, heightM, width, height) {
   const top = project(c, [world[0], world[1] + heightM * .5, world[2]]);
   const bottom = project(c, [world[0], world[1] - heightM * .5, world[2]]);
   if (!left || !r || !top || !bottom) return null;
+  // The affine approximation uses a symmetric width about the projected
+  // centre. A bank grazing the eye plane has an enormous outer edge and
+  // used to paint across the screen even when the whole bank was behind
+  // a side plane. Test the true world-space card against the side planes
+  // before using that approximation. Each plane distance is linear in
+  // depth times the signed distance from the viewport edge.
+  const outside = (axis, edge, sign) => {
+    const signed = p => sign * (p[axis] - edge) * p.depth;
+    return signed(centre) + Math.abs(signed(r) - signed(left)) * .5
+      + Math.abs(signed(top) - signed(bottom)) * .5 < 0;
+  };
+  if (outside('xFrac', 0, 1) || outside('xFrac', 1, -1)
+    || outside('yFrac', 0, 1) || outside('yFrac', 1, -1)) return null;
   return [(r.xFrac - left.xFrac) * width, (r.yFrac - left.yFrac) * height,
     (bottom.xFrac - top.xFrac) * width, (bottom.yFrac - top.yFrac) * height,
     centre.xFrac * width, centre.yFrac * height];

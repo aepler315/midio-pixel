@@ -180,12 +180,22 @@ test('a strong harmonic return advances the physical route without changing its 
   assert.deepEqual(recurring.at(120000).songprintOrbit, quiet.at(120000).songprintOrbit);
 });
 
+test('catalog framing opens on visible relief and leaves composed camera keys intact', () => {
+  const score = compileLandscapeScore({ durationMs: 90000, sections: [], seed: 12 });
+  const normal = score.at(6000);
+  assert.ok(score.at(0, { catalog: true }).rise01 > .54);
+  assert.ok(Math.abs(score.at(6000, { catalog: true }).camera.truck) > 0);
+  assert.deepEqual(score.at(6000), normal);
+  assert.equal(score.at(90000, { catalog: true }).rise01, 1);
+  assert.equal(compileLandscapeScore({ durationMs: 90000, riseOverride: .2 }).at(0, { catalog: true }).rise01, .2);
+});
+
 test('inland terrain has relief from the opening and its route guides land on music cues', () => {
   const passages = [26000, 58000, 90000].map(timeMs => ({ timeMs, landmark01: .6, strength: .95 }));
   const options = { durationMs: 120000, energyCurves: { globalEnergyNorm: () => .5 },
     stage: { ...composedStage, inland: true }, songprint: { ...print, passages } };
   const score = compileLandscapeScore(options);
-  assert.ok(score.at(0).rise01 > .48);
+  assert.ok(score.at(0).rise01 >= .80);
   assert.equal(score.at(120000).rise01, 1);
   assert.ok(score.at(0, { songprintStage: false }).rise01 < .1);
   const { guides, travelMs } = score.at(0).songprintOrbit;

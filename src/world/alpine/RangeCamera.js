@@ -103,12 +103,12 @@ const travelMs = (span) => Math.min(span, clamp(MOVE_TRAVEL_FRAC * span, MOVE_TR
  *  holds key k-1 until fromMs, eases to key k by tMs, then holds.
  *  `cadenceMs` is the music's last audible moment (EffectsMusic.lastAudibleMs);
  *  without one the finale is anchored to the file's end. */
-export function cameraMoveKeys(sections, durationMs, seed = 0, cadenceMs = null) {
+export function cameraMoveKeys(sections, durationMs, seed = 0, cadenceMs = null, catalog = false) {
   const dur = Number(durationMs) || 0;
   if (!(dur > 0)) return [{ fromMs: 0, tMs: 0, ...NEUTRAL_MOVE }];
   const cadence = Number.isFinite(cadenceMs) ? clamp(cadenceMs, 0, dur) : dur;
   const cached = Array.isArray(sections) && keyCache.get(sections);
-  if (cached && cached.dur === dur && cached.seed === seed && cached.cadence === cadence) return cached.keys;
+  if (cached && cached.dur === dur && cached.seed === seed && cached.cadence === cadence && cached.catalog === catalog) return cached.keys;
   const list = Array.isArray(sections) ? sections : [];
   const finaleAt = clamp(cadence - FINALE_MS, 0, dur);
   const energyOf = (s) => clamp(Number(s?.relEnergy01 ?? 0.5) || 0, 0, 1);
@@ -126,10 +126,17 @@ export function cameraMoveKeys(sections, durationMs, seed = 0, cadenceMs = null)
     const energy = energyOf(spans[i].section);
     const next = { ...cur, fromMs: start, tMs: start + travelMs(end - start) };
     if (spans[i].opening) {
-      // Settle down out of the risen opening shot and lean in a little.
+      // A catalog view can carry the first phrase while the watershed
+      // loads. Travel into it on a diagonal, keeping the distant crest
+      // near centre as the foreground crosses the frame.
       next.kind = 'establish';
       next.crane = 0.008;
       next.dolly = lerp(...CAMERA_MOVES.establishDolly, energy);
+      if (catalog) {
+        next.dolly = lerp(...CAMERA_MOVES.catalogDolly, energy);
+        next.truck = side * lerp(.008, .014, energy);
+        next.yaw = -side * lerp(.012, .021, energy);
+      }
     } else if (spans[i].delta >= ENERGY_TURN && energy >= .65) {
       // A climax opens the entire range: rise, ease back, and keep lateral
       // swing restrained so the reveal feels expansive rather than frantic.
@@ -165,7 +172,7 @@ export function cameraMoveKeys(sections, durationMs, seed = 0, cadenceMs = null)
     fromMs: finaleFrom, tMs: Math.max(finaleFrom, cadence),
     ...FINALE, yaw: last.yaw * .35, truck: last.truck * .35, kind: 'finale',
   });
-  if (Array.isArray(sections)) keyCache.set(sections, { dur, seed, cadence, keys });
+  if (Array.isArray(sections)) keyCache.set(sections, { dur, seed, cadence, catalog, keys });
   return keys;
 }
 
@@ -208,9 +215,9 @@ export function cameraAccentAt(pulse, timeMs) {
  *  musical turns, on the camera's own slow envelope; it is sampled here,
  *  never integrated, so every seek lands on the same shot. */
 export function rangeCameraMoveAt({ timeMs = 0, sections = null, durationMs = 0, seed = 0,
-  cadenceMs = null, preview = false, pulse = null } = {}) {
+  cadenceMs = null, preview = false, pulse = null, catalog = false } = {}) {
   if (preview || !(durationMs > 0)) return NEUTRAL_MOVE;
-  const keys = cameraMoveKeys(sections, durationMs, seed, cadenceMs);
+  const keys = cameraMoveKeys(sections, durationMs, seed, cadenceMs, catalog);
   const t = clamp(Number(timeMs) || 0, 0, durationMs);
   // The key being travelled to (or held at): the last one that has begun.
   let k = 1;

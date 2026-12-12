@@ -369,7 +369,7 @@ async function handleSoulseekRoute(req, res, reqPath) {
 }
 
 server.listen(PORT, HOST, async () => {
-  console.log(`Super Maudio World + Soulseek at http://${HOST}:${PORT}`);
+  console.log(`Midio Pixel at http://${HOST}:${PORT}`);
   const status = await getStatus();
   console.log(`Soulseek backend: ${status.mode} — ${status.note}`);
 });

@@ -19,38 +19,13 @@
       <button id="errorBannerClose" type="button" class="errorBannerClose" aria-label="Dismiss">&times;</button>
     </div>
 
-
     <div id="loader" class="panel titleScreen">
-      <div class="titleBg" aria-hidden="true">
-        <div class="titleStars"></div>
-        <div class="titleGlow titleGlowA"></div>
-        <div class="titleGlow titleGlowB"></div>
-        <div class="titleGlow titleGlowC"></div>
-        <div class="titleHills"></div>
-      </div>
-
       <div class="titleCard">
-        <div class="titleHero">
-          <div class="titleMascot" aria-hidden="true">
-            <span class="mascotShard"></span>
-            <span class="mascotCore"></span>
-          </div>
-          <div class="titleBrand">
-            <p class="titleEyebrow">music becomes a world</p>
-            <h1>
-              <span class="titleWord titleWordSuper">MIDIO</span>
-              <span class="titleWord titleWordMidio">PIXEL</span>
-            </h1>
-            <p class="titleTagline">Drop a song. Watch real mountains carry the music.</p>
-            <p class="titleSub">Play your recording or try the live sample. Tap <kbd>F</kbd>/<kbd>J</kbd> with the beat if you want to.</p>
-          </div>
+        <div class="titleBrand">
+          <h1 aria-label="Midio Pixel"><canvas id="titleWordmark" width="65" height="7" aria-hidden="true">MIDIO PIXEL</canvas></h1>
+          <p class="titleTagline">Explore a wilderness shaped by your music.</p>
         </div>
 
-        
-
-        <!-- Shown only once a library exists. A returning player's first
-             screenful should be their own music, so this sits above the
-             dropzone and the dropzone becomes the secondary way in. -->
         <section id="libraryHome" class="libraryHome hidden" aria-labelledby="libraryHomeTitle">
           <div class="libraryHomeHead">
             <h2 id="libraryHomeTitle" class="libraryHomeTitle">Jump back in</h2>
@@ -58,40 +33,23 @@
           </div>
           <div id="libraryRecent" class="libraryRecent"></div>
           <p id="libraryHomeNote" class="libraryHomeNote hidden"></p>
+          <div class="playbackOptions" role="group" aria-label="Library playback">
+            <button id="randomSongBtn" type="button" class="ghostbtn randomSongBtn">Random song</button>
+            <label><input id="shufflePlayback" type="checkbox" checked /> Shuffle</label>
+            <label><input id="continuousPlayback" type="checkbox" /> Continuous play</label>
+          </div>
         </section>
 
-        <div class="titleQuickActions">
-          <button id="randomSongBtn" type="button" class="ghostbtn randomSongBtn">↝ Random song</button>
-          <span class="hint">A surprise from your music library</span>
-        </div>
-
-        <div class="playbackOptions" role="group" aria-label="Library playback" aria-describedby="playbackOptionsHint">
-          <label><input id="shufflePlayback" type="checkbox" checked /> Shuffle</label>
-          <label><input id="continuousPlayback" type="checkbox" /> Continuous play</label>
-        </div>
-        <p id="playbackOptionsHint" class="hint playbackOptionsHint">Keep playing songs from your library. Turn Shuffle off to play in title order.</p>
-
-        <div id="dropzone" tabindex="0" role="button" aria-label="Drop or choose a music file">
-          <div class="dropzoneInner">
-            <span class="dropIcon" aria-hidden="true">&#9834;</span>
-            <span class="dropPrimary">Drop a song to play</span>
-            <span class="dropSecondary">mp3 &middot; wav &middot; flac &middot; m4a &mdash; multi-stem drops welcome</span>
-            <!-- A real button, not a <label> wrapping the input. A label
-                 natively activates its nested input, which would click the
-                 input directly and bypass openFilePicker() -- so in a
-                 browser with no chooser the primary button would keep
-                 producing the dead click (and the phantom keyboard) on
-                 every tap, never recording a verdict. Every activation
-                 goes through JS instead. -->
-            <button id="browseBtn" type="button" class="filebtn" onclick="event.stopPropagation()">Browse files</button>
-            <!-- tabindex="-1" keeps this out of the tab order: #browseBtn is
-                 the focusable control now, and a focused file input is what
-                 raises the Android IME. inputmode="none" is a best-effort
-                 hint against the same thing. -->
-            <input id="fileInput" type="file" tabindex="-1" inputmode="none" aria-hidden="true" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*" multiple class="fileInputVisuallyHidden" />
-            <button id="demoBtn" type="button" class="ghostbtn" onclick="event.stopPropagation()">Play a sample</button>
+        <div class="titleSources">
+          <div id="dropzone" tabindex="-1">
+            <button id="browseBtn" type="button" class="filebtn" title="Choose one recording, or multiple stems of a single song">Browse files</button>
           </div>
+          <input id="fileInput" type="file" tabindex="-1" inputmode="none" aria-hidden="true" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*" multiple class="fileInputVisuallyHidden" />
+          <button id="libraryFolderBtn" type="button" class="ghostbtn libraryFolderBtn">Use a music folder</button>
+          <button id="libraryFolderFallback" type="button" class="ghostbtn libraryFolderBtn hidden">Use a music folder</button>
+          <input id="libraryFolderInput" type="file" tabindex="-1" inputmode="none" aria-hidden="true" webkitdirectory directory multiple class="fileInputVisuallyHidden" />
         </div>
+        <p class="libraryFolderHint" role="status">Drop a song here or choose a folder for a playlist.</p>
 
         <!-- The way in for browsers with no file chooser. Hidden until it is
              needed: either the probe finds no chooser, or the player opens
@@ -141,33 +99,22 @@
         </section>
 
         <div class="titleFolderRow">
-          <button id="libraryFolderBtn" type="button" class="ghostbtn libraryFolderBtn">Use a music folder</button>
-          <!-- Browsers with no persistable directory handle fall back to
-               this; main.js shows whichever one the browser can honour. -->
-          <button id="libraryFolderFallback" type="button" class="ghostbtn libraryFolderBtn hidden">Use a music folder</button>
-          <input id="libraryFolderInput" type="file" tabindex="-1" inputmode="none" aria-hidden="true" webkitdirectory directory multiple class="fileInputVisuallyHidden" />
-          <button id="plexOpenBtn" type="button" class="ghostbtn libraryFolderBtn hidden">Plex library</button>
-          <button id="urlLoadOpenBtn" type="button" class="ghostbtn libraryFolderBtn">Load from a URL</button>
-          <p class="libraryFolderHint">Choose it once and it stays. Your files never leave the device &mdash; the folder is read straight off your disk.</p>
+          <button id="pickPlaylistBtn" type="button" class="ghostbtn" title="Choose multiple audio files for a playlist">Make playlist</button>
+          <input id="playlistInput" type="file" tabindex="-1" inputmode="none" aria-hidden="true" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*" multiple class="fileInputVisuallyHidden" />
+          <button id="plexOpenBtn" type="button" class="ghostbtn hidden">Plex library</button>
+          <button id="urlLoadOpenBtn" type="button" class="ghostbtn">Open URL</button>
+          <button id="titleFullscreenBtn" class="ghostbtn" type="button">Fullscreen</button>
         </div>
-
         <div class="titleMeta">
-          <p class="titleFlashNote">Contains flashing lights, camera shake, and sudden scene cuts.</p>
-          <p class="hint"><a href="./src/dev/view-discovery.html" target="_blank" rel="noopener">Scout landscape views</a> — browse real terrain and save your favorites.</p>
+          <p id="progressText" class="hint progressHint hidden" role="status"></p>
           <details id="titleSettings" class="settingsWell">
             <summary class="settingsSummary">Settings</summary>
             <!-- Generated from src/config/settingsRegistry.js by src/ui/SettingsPanel.js.
                  Add a setting there, not here (docs/settings.md). -->
             <div id="settingsPanel" class="settingsPanel"></div>
+            <p class="hint"><a href="./src/dev/view-discovery.html" target="_blank" rel="noopener">Review landscape views</a></p>
           </details>
-
-          
-
-          
-
-          <p id="progressText" class="hint progressHint hidden"></p>
-
-          
+          <p class="titleFlashNote">Contains moving scenery and flashes of light.</p>
         </div>
       </div>
     </div>
@@ -179,28 +126,12 @@
 
 
     <dialog id="displaySettingsDialog" aria-label="Settings"><button id="displaySettingsClose" type="button" class="ghostbtn">Close</button><div id="displaySettingsBody"></div></dialog>
-    <dialog id="videoExportDialog" class="videoExportDialog" aria-labelledby="videoExportHeading">
-      <div class="videoExportHeading"><h2 id="videoExportHeading">Export video</h2><button id="videoExportClose" class="ghostbtn" type="button">Close</button></div>
-      <p>Render the complete song with its music and current camera configuration. Every frame is drawn before encoding, so a 4K export can take longer than the song.</p>
-      <fieldset id="videoExportFields" class="videoExportFields">
-        <legend>Output</legend>
-        <label for="videoExportResolution">Resolution</label>
-        <select id="videoExportResolution"><option value="360p">360p · 640 × 360</option><option value="480p">480p · 854 × 480</option><option value="720p">720p · 1280 × 720</option><option value="1080p" selected>1080p · 1920 × 1080</option><option value="1440p">1440p · 2560 × 1440</option><option value="2160p">4K · 3840 × 2160</option></select>
-        <label for="videoExportFps">Frame rate</label>
-        <select id="videoExportFps"><option value="30">30 fps</option><option value="60">60 fps</option></select>
-      </fieldset>
-      <p id="videoExportSummary" class="hint"></p>
-      <p class="hint">H.264 video + AAC audio. Files stay on your device. Your current landscape and camera settings are used; output resolution is independent of terrain pixel detail.</p>
-      <progress id="videoExportProgress" value="0" max="1" aria-label="Video export progress" hidden></progress>
-      <p id="videoExportStatus" role="status" aria-live="polite">Load a song to export it.</p>
-      <div class="videoExportActions"><button id="videoExportStart" type="button" class="ghostbtn">Render MP4</button><button id="videoExportCancel" type="button" class="ghostbtn" hidden>Cancel export</button><a id="videoExportDownload" class="ghostbtn" hidden>Save MP4</a></div>
-    </dialog>
     <div id="hud" class="hidden">
       <div id="hudLeft">
         <div id="btLatencyControl">
           <button id="btLatencyBtn" class="ghostbtn chipbtn" type="button" aria-pressed="false"
             aria-haspopup="true" aria-expanded="false"
-            title="Manual Bluetooth latency correction. Most Bluetooth speakers/headphones report no output latency to the browser, so beat-anchored visuals (jumps, flashes, camera hits) can land audibly early. Tap to set how many ms to delay them by -- your room's real Bluetooth round-trip is commonly 100-200ms. Negative delays the audio instead, for the opposite problem. 0 = off. Leave off on wired audio.">
+            title="Manual Bluetooth latency correction. Most Bluetooth speakers/headphones report no output latency to the browser, so beat-anchored lighting can land audibly early. Tap to set how many ms to delay them by -- your room's real Bluetooth round-trip is commonly 100-200ms. Negative delays the audio instead, for the opposite problem. 0 = off. Leave off on wired audio.">
             BT: off
           </button>
           <div id="btLatencyPopover" class="hidden">
@@ -227,17 +158,16 @@
           <button id="rangeRestart" type="button" class="ghostbtn">Restart</button>
         </details>
         <button id="displaySettingsBtn" class="ghostbtn" type="button" title="Settings: display, camera, landscape, performance and playback">Settings</button>
-        <button id="videoExportBtn" class="ghostbtn" type="button" title="Render the complete song as an MP4 with music">Export</button>
         <div id="detailControls" class="detailControls" role="group" aria-label="Pixel detail">
           <span id="detailLevel" class="detailLevel" aria-live="polite">Classic</span>
         </div>
         <button id="snapshotBtn" class="ghostbtn iconbtn" type="button"
           title="Save this moment as full-quality PNGs, one at each of the 5 pixel detail levels"
-          aria-label="Save snapshots at every detail level">&#128247;</button>
-        <button id="pauseBtn" class="ghostbtn iconbtn" type="button" title="Pause">&#9208;</button>
+          aria-label="Save snapshots at every detail level"><span class="snapshotGlyph" aria-hidden="true"></span></button>
+        <button id="pauseBtn" class="ghostbtn iconbtn" type="button" title="Pause" aria-label="Pause"></button>
         <button id="plexMusicBtn" type="button" class="ghostbtn chipbtn hidden" title="Choose music from Plex">Music</button>
-        <button id="stopBtn" class="ghostbtn iconbtn" type="button" title="Stop (back to title)">&#9209;</button>
-        <button id="fullscreenBtn" class="ghostbtn iconbtn" type="button" title="Fullscreen (F11)">&#9974;</button>
+        <button id="stopBtn" class="ghostbtn iconbtn" type="button" title="Stop (back to title)" aria-label="Stop and return to title"></button>
+        <button id="fullscreenBtn" class="ghostbtn iconbtn" type="button" title="Fullscreen" aria-label="Fullscreen"></button>
         <button id="calibrateBtn" class="ghostbtn" type="button" title="Guided tap calibration -- tap along with the beat so taps register right on time. Same as the C key. The only way to reach this on a phone.">Sync</button>
 
       </div>
@@ -265,16 +195,9 @@
       <p id="recalStatus" class="recalStatus"></p>
     </div>
 
-    <!-- A non-blocking offer, not an interruption: SyncMonitor detects when
-         the chart's own beat grid reads as scattered against the player's
-         kicks (the "characters are moving randomly" failure) and raises
-         this at most twice per song. Music never stops; dismissing it just
-         goes away. -->
-    
-
     <div id="auditionPanel" class="panel hidden">
-      <h1 id="auditionHeading">PULLING THE RECORDING APART</h1>
-      <canvas id="auditionCanvas" width="420" height="220"></canvas>
+      <h1 id="auditionHeading">Mapping your song</h1>
+      <canvas id="auditionCanvas" width="180" height="54"></canvas>
       <p id="auditionText" class="sub">Separating into frequency bands…</p>
       <div id="auditionBar"><div id="auditionBarFill"></div></div>
       <button id="plexAuditionBtn" type="button" class="ghostbtn hidden">Choose different music from Plex</button>
@@ -322,11 +245,10 @@
 
 
         <div class="completeActions">
-          <button id="replaySameSeedBtn" type="button">Replay seed</button>
+          <button id="replaySameSeedBtn" type="button">Replay</button>
           <button id="replayNewSeedBtn" type="button" class="ghostbtn">New seed</button>
-          <button id="completeVideoExportBtn" type="button" class="ghostbtn">Export video</button>
           <button id="completeRandomSongBtn" type="button" class="ghostbtn randomSongBtn">↝ Random song</button>
-          <button id="playAgainBtn" type="button" class="ghostbtn">Title</button>
+          <button id="playAgainBtn" type="button" class="ghostbtn">Choose music</button>
         </div>
         <div class="continuousPlaybackNotice">
           <p id="continuousPlaybackStatus" class="hint" role="status" aria-live="polite"></p>

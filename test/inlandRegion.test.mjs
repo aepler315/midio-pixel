@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeInlandTerrain } from '../src/world/terrain/InlandTerrain.js';
-import { cutOffChannelFolds, migrateChannel } from '../src/world/terrain/ChannelMigration.js';
+import { cutOffChannelFolds, joinMigratedMouth, migrateChannel } from '../src/world/terrain/ChannelMigration.js';
 import { riverWetHalfWidthM } from '../src/world/terrain/Riverbed.js';
-import { makeInlandRegion, regionAnchors, regionDesign, regionElevationSpan, roundChannelBends, traceRivers } from '../src/world/terrain/InlandRegion.js';
+import { inlandRegionSteps, makeInlandRegion, regionAnchors, regionDesign, regionElevationSpan, roundChannelBends, traceRivers } from '../src/world/terrain/InlandRegion.js';
 import { INLAND_MAX_DRY_FLOW, INLAND_RIVER_FLOW } from '../src/world/alpine/TerrainPackage.js';
 import { finishPreparation } from '../src/world/alpine/PreparationSteps.js';
 import { bakeRiverBankAtlasSteps, riverBankDistanceAt } from '../src/world/terrain/RiverBankAtlas.js';
@@ -12,6 +12,60 @@ const printFor = values => ({ version: 1, skyline: values, passages: [] });
 const SKYLINE = [.95, .15, .08, .26, .6, .75, .4, .34, .51, .72, .62, .18, .58, .31, .7, .39];
 const field = makeInlandTerrain(printFor(SKYLINE));
 const BASE_M = 2050;
+
+test('a migrated tributary joins at the first crossing of its receiving river', () => {
+  const parent = Array.from({ length: 15 }, (_, i) => ({ x: i * 50, z: 0, channelM: 40, bed: 500 - i }));
+  const child = [300, 200, 140, 60, -15, -20, 10, -12, 0].map((z, i) =>
+    ({ x: 25 + 50 * i, z, channelM: 28, bed: 501 - i }));
+  const high = child.map(p => ({ ...p, bed: p.bed + 60 }));
+  joinMigratedMouth(child, parent, 8);
+  const end = child.at(-1);
+  assert.ok(parent.some(p => p.x === end.x && p.z === end.z && p.bed === end.bed));
+  assert.ok(child.slice(0, -1).every(p => p.z > 0 && p.bed >= end.bed));
+  joinMigratedMouth(high, parent, 8);
+  assert.equal(high.length, 9, 'an unrelated high course cannot be snapped onto a lower valley');
+});
+
+test('a flat backwater meets an upstream bend even when its old junction was centimetres lower', () => {
+  const parent = [[180.4, -77.9], [184.6, -77.3], [190.3, -75.3], [192.6, -73.7], [197.7, -68.9]]
+    .map(([x, z], i) => ({ x, z, bed: 2475.730 - i * .00625, channelM: 18.6 }));
+  const points = [[-203.7, -440.5], [-157.8, -398.1], [-100.4, -345.2], [-32.5, -280.9], [70.1, -185.3], [197.7, -68.9]]
+    .map(([x, z]) => ({ x, z, bed: parent.at(-1).bed, channelM: 21.1 }));
+  joinMigratedMouth(points, parent, 4);
+  assert.equal(points.at(-1).x, parent[3].x);
+  assert.ok(points.every(p => p.bed === parent[3].bed), 'the complete flat tail meets the new datum without climbing');
+});
+
+test('a wide nested bend takes one cutoff and carries all hydraulic stations across it in order', () => {
+  // Metre coordinates from a measured-timeline stress case. The outer
+  // crossing encloses two sharper loops well outside the local bank.
+  const xy = [[-612, 62], [-630, 44], [-649, 23], [-662, 5], [-687, -11], [-707, -10], [-706, -10],
+    [-697, 3], [-680, 7], [-616, 5], [-606, -3], [-601, -16], [-602, -16], [-633, -10],
+    [-640, 9], [-655, 33], [-676, 55], [-699, 80]];
+  const routed = xy.map((_, i) => ({ x: 25 * i, z: 0 }));
+  const points = xy.map(([x, z], i) => ({ x, z, channelM: 18, bed: 2273 - .55 * i, area: 61 + i }));
+  const before = structuredClone(points);
+  cutOffChannelFolds(routed, points);
+  assert.deepEqual(points[0], before[0]);
+  assert.deepEqual(points.at(-1), before.at(-1));
+  assert.equal(points.length, before.length);
+  for (let i = 1; i < points.length; i++) {
+    assert.ok(points[i].x < points[i - 1].x, 'each post advances along the surviving neck');
+    assert.equal(points[i].bed, before[i].bed);
+    assert.equal(points[i].area, before[i].area);
+  }
+});
+
+test('preparation has cancellation points inside the first uplift, erosion and deposition passes', () => {
+  const steps = inlandRegionSteps(field, BASE_M, { n: 129 });
+  const seen = new Set();
+  for (const part of steps) {
+    seen.add(part);
+    if (part === 'sediment') break;
+  }
+  for (const part of ['uplift', 'flood', 'drainage', 'incision', 'migration', 'sediment']) assert.ok(seen.has(part), part);
+  assert.equal(steps.next().done, true, 'abandoned work is closed before terrain indexing');
+});
 
 test('a migrated course crossing itself inside one channel takes a single downstream path', () => {
   const routed = Array.from({ length: 9 }, (_, i) => ({ x: 7 * i, z: 0 }));
@@ -68,6 +122,28 @@ test('a wide river rounds a tight turn inside its original wet footprint', () =>
 });
 const massifs = [{ x: -9000, z: -12000, radiusM: 5000, weight: 1 }, { x: 8000, z: -14000, radiusM: 4200, weight: .7 }];
 const region = makeInlandRegion(field, BASE_M, { massifs });
+
+test('the alpine lake has one level, submerged rock and a through-flowing inlet and outlet', () => {
+  const [lake] = region.lakes;
+  const stations = region.rivers[lake.river].points.filter(p => p.lakeRadiusM);
+  const basin = stations.filter(p => p.lakeDepthM > 0);
+  assert.ok(lake.widthM > 400 && lake.lengthM > 2000 && basin.length > 20);
+  assert.ok(stations[0].bed >= lake.waterM && stations.at(-1).bed <= lake.waterM);
+  assert.ok(stations[0].bed > stations.at(-1).bed);
+  for (const p of basin) {
+    assert.equal(p.bed, lake.waterM);
+    assert.equal(p.hydro.fall, 0);
+    assert.ok(p.hydro.dischargeM3s > 0 && p.hydro.depthM >= p.lakeDepthM);
+  }
+  const surface = region.sample(lake.x, lake.z);
+  assert.ok(surface.wet && surface.depthM > 10 && surface.renderHeightM === lake.waterM);
+  const [placed] = regionAnchors(region, [500, -800]).lakes;
+  assert.deepEqual(placed.from, [lake.from[0] + 500, lake.from[1] - 800]);
+  assert.deepEqual(placed.to, [lake.to[0] + 500, lake.to[1] - 800]);
+  assert.deepEqual([placed.x, placed.z], [lake.x + 500, lake.z - 800]);
+  const h = region.hydraulics;
+  assert.ok(Math.abs(h.suppliedKgS + h.erodedKgS - h.depositedKgS - h.outletKgS) < 1e-6);
+});
 
 test('ordinary soil-covered divides have subdued local relief and curved hillslopes', () => {
   const spans = [], curvature = [];
@@ -239,6 +315,16 @@ test('the region has connected ridges, passes, broad reaches and a gorge that re
   assert.ok(max - floorM > .7 * (topM - floorM), 'the travelled core reaches most of the relief');
 });
 
+test('short recordings cover a shorter valley and full songs retain the long flight', () => {
+  for (const [seconds, metres] of [[16, 3200], [30, 5460], [80, 14560], [100, 18000], [180, 21240], [650, 66000]]) {
+    const values = Array(seconds / 2).fill(.5);
+    const timeline = { version: 1, stepMs: 2000, key: { tonic: 3, major: true, confidence: .9 },
+      dynamics: .6, loudness: values, brightness: values, tension: values, novelty: values, major: values };
+    const { spine } = regionDesign(makeInlandTerrain({ ...printFor(SKYLINE), timeline }));
+    assert.ok(Math.abs(spine.lengthM - metres) < 1, `${seconds} s route spans ${spine.lengthM} m`);
+  }
+});
+
 test('a measured timeline turns the peak region by key and supplies a flight over a connected watershed', () => {
   const series = Array.from({ length: 24 }, (_, i) => (i % 8) / 7);
   const timeline = { version: 1, stepMs: 2000, key: { tonic: 0, major: true, confidence: .9 },
@@ -248,7 +334,19 @@ test('a measured timeline turns the peak region by key and supplies a flight ove
   const rotated = makeInlandTerrain({ ...song, timeline: { ...timeline, key: { ...timeline.key, tonic: 3 } } });
   assert.ok(Math.abs(peaks.east * rotated.east + peaks.north * rotated.north) < 1e-9);
   const landscape = makeInlandRegion(peaks, BASE_M, { massifs });
-  const { spine } = regionAnchors(landscape);
+  const { spine, volcanoes, lakes } = regionAnchors(landscape);
+  const [vent] = volcanoes;
+  assert.ok(vent && lakes.length);
+  const centre = landscape.sample(vent.x, vent.z);
+  assert.ok(!centre.wet && centre.distanceM > vent.radiusM);
+  for (let k = 0; k < 16; k++) {
+    const dx = Math.cos(k * Math.PI / 8) * vent.radiusM, dz = Math.sin(k * Math.PI / 8) * vent.radiusM;
+    const ring = landscape.sample(vent.x + .19 * dx, vent.z + .19 * dz);
+    assert.ok(!ring.wet && ring.heightM > centre.heightM + 100, 'a closed dry rim surrounds a recessed vent');
+    const edge = q => landscape.heightAt(vent.x + dx * q, vent.z + dz * q);
+    assert.ok(Math.abs(edge(.9999) - edge(1.0001)) < 2, 'the flank meets the original hillside continuously');
+  }
+  assert.ok(spine.course.some(([x, z]) => Math.hypot(lakes[0].x - x, lakes[0].z - z) < 1000));
   assert.equal(spine.durationMs, series.length * timeline.stepMs);
   assert.ok(spine.course.length > 1);
   for (const [x, z] of spine.course) {
@@ -310,6 +408,16 @@ test('the generated terrain carries a narrow tributary at its physical bank widt
 test('drawn banks follow both sides of generated reaches through the full 89.6 km region', () => {
   const grid = { width: 4481, height: 4481, cellSizeM: 20, originM: [-44800, -44800] };
   const atlas = finishPreparation(bakeRiverBankAtlasSteps(region.rivers, grid));
+  const [lake] = region.lakes;
+  for (let k = 0; k < 24; k++) {
+    const dx = Math.cos(k * Math.PI / 12), dz = Math.sin(k * Math.PI / 12);
+    for (let d = 0; d < 1100; d += 24) {
+      const x = lake.x + d * dx, z = lake.z + d * dz;
+      const margin = riverBankDistanceAt(atlas, x, z);
+      if (Math.abs(margin) > atlas.texelSizeM)
+        assert.equal(region.sample(x, z).wet, margin > 0, 'the physical lake and sparse shore atlas agree');
+    }
+  }
   const errors = [];
   for (const { points } of region.rivers) for (let k = 6; k < points.length - 6; k += 71) {
     const a = points[k - 1], b = points[k], dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);

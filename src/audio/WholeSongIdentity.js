@@ -10,16 +10,16 @@
 // analysis lands (or a cache hit brings it), the identity is frozen from it,
 // and every path -- live, export, stems, cached -- draws the same song.
 //
-// The seed hashes the timeline's shape with its times quantised to Float32,
-// the precision the analysis cache stores them at, so a song restored from
-// the cache derives the very seed a fresh analysis did.
+// Prefer the worker's full acoustic fingerprint. The timing shape remains
+// the fallback for uninformative recordings, provisional and offline inputs.
 import { buildSongProfile, PROFILE_VERSION } from './SongProfile.js';
 import { copySongprint } from './SongprintData.js';
 import { hashSeed } from '../utils/math.js';
 
 /** Seed from the timeline's shape, stable across an analysis-cache round
  *  trip (bundles store note times as Float32). */
-export function identitySeed({ timeline, durationMs } = {}) {
+export function identitySeed({ recordingKey, timeline, durationMs } = {}) {
+  if (typeof recordingKey === 'string' && recordingKey) return hashSeed(recordingKey);
   const tl = Array.isArray(timeline) ? timeline : [];
   const q = (v) => (Number.isFinite(v) ? Math.fround(v) : 0);
   return hashSeed(`${tl.length}:${q(durationMs ?? 0)}:${q(tl[0]?.tMs)}:${q(tl[tl.length - 1]?.tMs)}`);
@@ -54,7 +54,9 @@ export function isSongIdentity(identity) {
  */
 export function buildSongIdentity(data = {}) {
   const cached = isSongIdentity(data.songIdentity) ? data.songIdentity : null;
-  const identity = cached ? { seed: cached.seed >>> 0, songProfile: cached.songProfile }
+  // Old cached profiles are still useful. Their timing-only seeds must not
+  // override a fresh recording key on the second play.
+  const identity = cached ? { seed: data.recordingKey ? identitySeed(data) : cached.seed >>> 0, songProfile: cached.songProfile }
     : { seed: identitySeed(data), songProfile: profileOf(data) };
   const print = Object.hasOwn(data, 'songprint') ? data.songprint : cached?.songprint;
   const songprint = !data.opening && copySongprint(print, data.durationMs);

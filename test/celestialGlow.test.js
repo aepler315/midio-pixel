@@ -92,7 +92,7 @@ function bodyRecorder() {
   const gradients = [], faces = [];
   const ctx = { globalAlpha: 1, globalCompositeOperation: 'source-over',
     save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, beginPath() {}, arc() {}, ellipse() {},
-    closePath() {}, clip() {}, fill() {},
+    closePath() {}, clip() {}, fill() {}, rect() {},
     createRadialGradient(...args) { const g = { args, stops: [], addColorStop(at, color) { this.stops.push([at, color]); } }; gradients.push(g); return g; },
     fillRect(...rect) { if (typeof this.fillStyle === 'string') faces.push(this.globalAlpha); },
     drawImage() { faces.push(this.globalAlpha); },

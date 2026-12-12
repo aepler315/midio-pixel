@@ -1,11 +1,9 @@
 import { resizeStageCanvas } from './render/CanvasResidency.js';
 import { ensureRidgeMusicSession, upgradeRidgeMusicSession } from './world/RidgeMotionHistory.js';
-// Bootstrap: file loading UI, audio-clock-driven game loop (spec §6.1).
+// Player bootstrap and audio-clock-driven landscape rendering.
 import { Conductor } from './core/Conductor.js';
 import { advanceFixedStepClock } from './core/FixedStepClock.js';
 import { ParamBus } from './core/ParamBus.js';
-import { synthesizeEnergyCurves } from './core/EnergyCurvesSynth.js';
-import { buildDemoSong } from './core/DemoSong.js';
 import { audioToTimeline } from './audio/AudioAdapter.js';
 import {
   OPENING_SECONDS, asOpening, buildAudioOverview, sliceAudioBuffer, useOpeningAnalysis,
@@ -20,7 +18,6 @@ import { resolveRendererMode } from './render/WebGLRenderer.js';
 import { graphicsReport } from './render/GraphicsDiagnostics.js';
 import { hitTestComposerStrip } from './render/Renderer.js';
 import { AudioEngine } from './audio/AudioEngine.js';
-import { renderDemoSongToAudioBuffer } from './audio/DemoSongRender.js';
 import { VisionLoop } from './vision/VisionLoop.js';
 import { DebugOverlay } from './ui/DebugOverlay.js';
 import { FileChooserSupport } from './ui/FileChooserProbe.js';
@@ -35,7 +32,6 @@ import { rangeCaptionFor, sceneCaptionFor, captionAt, CAPTION_DELAY_MS } from '.
 import { setCaptionDetails } from './ui/PixelCaption.js';
 import { titleCardFor } from './ui/TitleCard.js';
 import { TITLE_CARD_END_MS } from './core/OpeningTimeline.js';
-import { pixelRenderPolicy } from './render/PixelRenderPolicy.js';
 import { realBiomeByName, ecoregionOfRange } from './world/RealBiomes.js';
 import { travelMs } from './world/BiomeSchedule.js';
 import { noteRangeShown } from './world/terrain/RangeHistory.js';
@@ -60,7 +56,6 @@ import { residencyBudgetFor } from './render/GraphicsResidency.js';
 import { shouldSuggestLandscape } from './render/StagePresets.js';
 import { createPresentingRenderer } from './render/PresentingRenderer.js';
 import { VoxelRange, voxelRangeRequested } from './render/VoxelRange.js';
-import { directTerrainExperiment } from './render/DirectTerrainExperiment.js';
 import { createRenderReadyPlayback, waitForScenicReady } from './render/RenderReadyPlayback.js';
 import { stageOutputSize } from './render/RenderOutputSize.js';
 import { PixelPresentation, fitPixelRect } from './render/PixelPresentation.js';
@@ -68,12 +63,12 @@ import { FrameCadence } from './render/FrameCadence.js';
 import { readDisplayPrefs, writeDisplayPrefs, resolvePresentation } from './render/DisplayProfile.js';
 import { emaFps, resolveFpsHudVisible, PresentedFpsMeter } from './render/FpsMeter.js';
 import { LoadingShow } from './ui/LoadingShow.js';
+import { drawPixelText } from './ui/PixelFont.js';
 import { TitleBackdrop } from './ui/TitleBackdrop.js';
 import { clientToStageCoords } from './ui/StageCoords.js';
 import {
   KeepAwake, shouldAbsorbTap, isSystemFullscreenDrop, isDisplaySleepGap,
 } from './ui/KeepAwake.js';
-import { cssVarMap } from './render/spectral.js';
 import { resolveDurationMs } from './core/SongDuration.js';
 import { formatSeed, parseSeed } from './utils/seed.js';
 import { groundLyrics, hasUsableLyrics } from './lyrics/LyricGrounding.js';
@@ -93,7 +88,6 @@ import {
 import { fingerprintBufferOffThread } from './audio/FingerprintWorkerClient.js';
 import { readVisionConfig, persistVisionConfig } from './vision/config.js';
 import { packBundle, unpackBundle } from './audio/AnalysisBundle.js';
-import { analyzeSongprintOffThread } from './audio/SongprintWorkerClient.js';
 import {
   analysisCacheKey, fileSignature, getBundle, putBundle, recallFingerprint, rememberFingerprint,
 } from './audio/AnalysisCache.js';
@@ -101,7 +95,7 @@ import { SongRecorder, recordingBudgetBytes } from './render/SongRecorder.js';
 import { readRenderQuality, writeRenderQuality, renderQualityLevel } from './render/RenderQuality.js';
 import {
   estimateExportBytes,
-  formatBytes, formatElapsed, exportFileName, describeResult, describeEarlyStop,
+  exportFileName,
 } from './render/VideoExport.js';
 import { stepExportClock, evenExportSize } from './render/BulkExport.js';
 import { rangeUserCamera } from './world/alpine/RangeCamera.js';
@@ -178,8 +172,12 @@ window.addEventListener('unhandledrejection', (e) => {
 
 const loaderEl = document.getElementById('loader');
 const dropzoneEl = document.getElementById('dropzone');
+const wordmark = document.getElementById('titleWordmark').getContext('2d');
+wordmark.fillStyle = '#fff0cc';
+drawPixelText(wordmark, 'MIDIO', 0, 0);
+wordmark.fillStyle = '#73e4cc';
+drawPixelText(wordmark, 'PIXEL', 36, 0);
 const fileInputEl = document.getElementById('fileInput');
-const demoBtnEl = document.getElementById('demoBtn');
 const browseBtnEl = document.getElementById('browseBtn');
 const urlLoadEl = document.getElementById('urlLoad');
 const urlLoadWhyEl = document.getElementById('urlLoadWhy');
@@ -282,14 +280,6 @@ let titleBackdrop = null; // living title-screen backdrop (drawn while !running)
 let titleRafHandle = null;
 const playbackCadence = new FrameCadence();
 const titleCadence = new FrameCadence();
-let lastSpecSig = null; // cache-gate for the One-Spectrum CSS var sync (write only on key/form change)
-// A second, much coarser gate for the --glow-* tokens. See the note on
-// #app::before in style.css: those three feed a larger-than-viewport element
-// under a 48px blur, so each rewrite is a full-viewport repaint at display
-// resolution -- the one CSS variable write in this app whose cost is worth a
-// gate of its own. 30 degrees rather than the chrome's 3.
-const GLOW_SHIFT_STEP_DEG = 30;
-let lastGlowSig = null;
 let visionLoop = null;
 let debugOverlay = null;
 let perfGovernor = null;
@@ -353,13 +343,6 @@ function choreographyOutputLatencyMs() {
 function applyBtLatencyToAudioEngine() {
   audioEngine?.setAudioDelayMs(Math.max(0, -btLatencyTrimMs));
 }
-// Dev surfaces (the `` ` ``/V/T debug overlay + its per-frame render cost,
-// and the developer-oriented half of the title screen's key legend) are
-// gated behind ?dev=1. V and T sit on bare letter keys right next to the
-// gameplay keys F/J -- a player mashing during a hard section, or on a
-// non-QWERTY layout, can land on them by accident and silently change
-// engine behavior with no visible indication of what happened. Ungated:
-// P (fps) and F3 (section labels), both self-explanatory and reversible.
 // The Developer keys and overlay setting (?dev=1); live.
 let DEV_MODE = settings.get('dev');
 // One look remains; the retired ?style= parameter is reported, not read.
@@ -381,7 +364,7 @@ let loadGen = 0;     // a newer load cancels a stale audition gate's start
 
 // Retained so "Replay seed" can restart the same song without a page reload
 // (sim is fully seeded + autoplay-driven). `lastAudioBuffer` is the decoded
-// recording (or the rendered sample) the song plays from.
+// recording used for playback.
 let lastTimelineData = null;
 // The whole-song analysis of a song started on its opening
 // (OpeningAnalysis.js), while it is still running; null otherwise.
@@ -402,7 +385,7 @@ let pendingWorldStart = null;
 let lastFitDiagnostic = null;
 let lastSongName = 'song';
 let lastSongSeed = null; // 32-bit seed used for the run that just finished
-const videoExportSession = new VideoExportSession({ onState: syncVideoExportState });
+const videoExportSession = new VideoExportSession({ onState: () => syncCameraStudio() });
 let cameraStudioSettings = normalizeCameraStudioSettings(cameraStudioPreferences(settings));
 
 // Logical composition stays 1280×720. Live output uses the selected pixel
@@ -415,7 +398,6 @@ let generalQuality = readRenderQuality(displayStorage(), displayPrefs.quality);
 // Migrate the old Economy choice into the separate general detail budget.
 displayPrefs = { ...displayPrefs, quality: 'auto' };
 writeRenderQuality(displayStorage(), generalQuality);
-const selectionExportSettings = new WeakMap();
 writeDisplayPrefs(displayStorage(), displayPrefs);
 // The effective preferences: a URL override applies to this visit only, so
 // it is merged after the saved record is migrated and written back.
@@ -729,13 +711,11 @@ function effectivePresentation() {
   if (songVisualization === 'songprint2d') {
     return { ...requested, songVisualization, pixelated: false, cinematicPixel: false, buildPixelDetail: false, scaling: 'fit' };
   }
-  const experimental = directTerrainExperiment();
-  const buildPixelDetail = !!requested.buildPixelDetail && !bulkExportSize && !voxelRangePilot && !experimental;
-  // Cinematic, the only look, presents through the hybrid composite.
-  return { ...requested, buildPixelDetail, rangePipeline: 'hybrid',
+  const buildPixelDetail = !!requested.buildPixelDetail && !bulkExportSize && !voxelRangePilot;
+  // All scene layers and captions finish on one raster, including captures.
+  return { ...requested, buildPixelDetail, rangePipeline: 'native',
     songVisualization,
     ...(buildPixelDetail && requested.scaling === 'integer' ? { scaling: 'fit' } : {}),
-    ...(experimental ? { directTerrain: true } : {}),
     ...(!bulkExportSize && typeof document !== 'undefined' && isFullscreen() ? { scaling: 'cover' } : {}) };
 }
 /** Every song plays in Landscape, which owns the page's one Range v2
@@ -793,7 +773,7 @@ function readBulkExportFromUrl() {
   return { w: settings.get('exportW'), h: settings.get('exportH') };
 }
 
-/** Terrain uses its native grid; hybrid sky uses the displayed output density. */
+/** The backing stores a nearest copy of the completed scene. */
 function fitCanvas() {
   const active = effectivePresentation();
   renderer?.setPresentation(active);
@@ -807,8 +787,7 @@ function fitCanvas() {
   const songprint2D = active.songVisualization === 'songprint2d';
   const hybrid = songprint2D || (worldKind === 'alpine' && !!rangePresentation?.enabled);
   const box = canvas.getBoundingClientRect();
-  // The quality rung this output was sized for: heavier rungs draw the
-  // smooth layers at fewer pixels (the ladder's resolution scale).
+  // The governor reduces scene resolution before the nearest-neighbour blit.
   fittedPerfLevel = perfGovernor?.level ?? 0;
   const outputOptions = { grid: active.grid, hybrid, progressiveDetail: active.buildPixelDetail, cssWidth: box.width, cssHeight: box.height,
     fullscreen: typeof document !== 'undefined' && isFullscreen(),
@@ -823,7 +802,7 @@ function fitCanvas() {
   // Canvas resets clear context state, including nearest-neighbor sampling.
   const ctx2d = canvas.getContext('2d');
   if (ctx2d) ctx2d.imageSmoothingEnabled = false;
-  canvas.classList.toggle('retro', !hybrid);
+  canvas.classList.toggle('retro', active.rangePipeline === 'native' || !hybrid);
   landscapeHintEl?.classList.toggle(
     'is-visible',
     !songprint2D && !bulkExportSize && shouldSuggestLandscape(canvas.clientWidth, canvas.clientHeight),
@@ -902,8 +881,6 @@ function applyCameraStudioPreferences() {
 
 const SETTING_APPLIERS = {
   ...Object.fromEntries(CAMERA_STUDIO_SETTING_IDS.map(id => [id, applyCameraStudioPreferences])),
-  mp4Resolution: () => syncVideoOutputSettings(),
-  mp4Fps: () => syncVideoOutputSettings(),
   songprintEffect: () => applyDisplayPref('songprintSweep', songprintSweepPreferences()),
   songprintSweepPeriod: () => applyDisplayPref('songprintSweep', songprintSweepPreferences()),
   songprintAudioResponse: () => applyDisplayPref('songprintSweep', songprintSweepPreferences()),
@@ -928,7 +905,6 @@ const SETTING_APPLIERS = {
   fps: value => { fpsHudVisible = value; fpsHudEl?.classList.toggle('hidden', !value); },
   dev: value => { DEV_MODE = value; },
   perf: () => { perfStartLevel = currentPerfStartLevel(); },
-  directTerrain: () => { perfGovernor?.forgetRecoveryHistory(); fitCanvasAndRedraw(); },
 };
 
 function applySettingChange({ changes }) {
@@ -1006,7 +982,7 @@ function settingsRuntimeFacts() {
     'Camera tour': snap.tourMode || currentCameraTourMode(),
     'Canvas renderer': renderer?.backend || rendererMode,
     'Quality level': perfGovernor ? `${perfGovernor.level} of ${PERF_MAX_LEVEL} (ceiling ${renderQualityLevel(generalQuality)}, start ${perfStartLevel})` : `starts at ${perfStartLevel}`,
-    'Pixel grid': `${active.grid.width}×${active.grid.height}${active.buildPixelDetail ? ', building detail' : ''}${active.directTerrain ? ', terrain-only pipeline' : ''}`,
+    'Pixel grid': `${active.grid.width}×${active.grid.height}${active.buildPixelDetail ? ', building detail' : ''}`,
     'Frame rate cap': `${playbackFps()} fps`,
     'Terrain antialiasing': edge ? `${edge.samples}× (GPU supports ${edge.capability}×; ${edge.reason})` : null,
     // Requested vs drawn, from the scene's own snapshot.
@@ -1070,7 +1046,7 @@ function settingsPanelHooks() {
           cameraStudioPanel.setSettings(cameraStudioSettings);
           if (displayDialog?.open) displayDialog.close();
           cameraStudioPanel.element.scrollIntoView?.({ block: 'nearest' });
-        } else if (target === 'mp4Export') openVideoExport();
+        }
       },
       applyPending: () => applyPendingSettings(),
       reload: () => location.reload(),
@@ -1280,10 +1256,17 @@ async function toggleFullscreen() {
   updateFullscreenBtn();
 }
 function updateFullscreenBtn() {
-  if (!fullscreenBtnEl) return;
-  fullscreenBtnEl.title = isFullscreen() ? 'Exit fullscreen' : 'Fullscreen';
-  fullscreenBtnEl.setAttribute('aria-pressed', isFullscreen() ? 'true' : 'false');
+  const active = isFullscreen();
+  const label = active ? 'Exit fullscreen' : 'Fullscreen';
+  for (const button of [fullscreenBtnEl, document.getElementById('titleFullscreenBtn')]) {
+    if (!button) continue;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(active));
+    if (button !== fullscreenBtnEl) button.textContent = label;
+  }
 }
+document.getElementById('titleFullscreenBtn')?.addEventListener('click', () => toggleFullscreen());
 if (fullscreenBtnEl) fullscreenBtnEl.addEventListener('click', () => toggleFullscreen());
 if (pauseBtnEl) pauseBtnEl.addEventListener('click', () => togglePause());
 if (stopBtnEl) stopBtnEl.addEventListener('click', () => backToTitle());
@@ -1445,8 +1428,8 @@ function stopTimeline({ preservePause = false, keepAudio = false } = {}) {
 
 function updatePauseButtonUI() {
   if (!pauseBtnEl) return;
-  pauseBtnEl.innerHTML = paused ? '&#9654;' : '&#9208;'; // play triangle vs. pause bars
   pauseBtnEl.title = paused ? 'Resume' : 'Pause';
+  pauseBtnEl.setAttribute('aria-label', pauseBtnEl.title);
   pauseBtnEl.setAttribute('aria-pressed', paused ? 'true' : 'false');
 }
 
@@ -1496,22 +1479,20 @@ function backToTitle({ cancelContinuous = true } = {}) {
   progressEl.classList.add('hidden');
   loaderEl.classList.remove('hidden');
   startTitleBackdrop();
-  dropzoneEl.focus({ preventScroll: true });
+  (dropzoneEl.querySelector?.('button') || dropzoneEl).focus({ preventScroll: true });
 }
 
 function offerWorldsThenStart(data, extra = {}) {
   if (extra.recordingSettings) {
-    exportSetup.setDuration(data.durationMs);
+    const candidate = ensureRecorder()?.candidate;
     const bytes = estimateExportBytes(extra.recordingSettings, data.durationMs + 3000);
-    if (!exportSetup.candidate || bytes > recordingBudgetBytes(extra.recordingSettings)) {
+    if (!candidate || bytes > recordingBudgetBytes(extra.recordingSettings)) {
       backToTitle();
-      showErrorBanner(!exportSetup.candidate ? 'This browser cannot record video.'
+      showErrorBanner(!candidate ? 'This browser cannot record video.'
         : 'This song exceeds the 512 MB recording budget at these settings. Choose a lower resolution, FPS, or encoding quality.');
       return;
     }
     const settings = extra.recordingSettings;
-    exportSetup.toggle.checked = false;
-    exportSetup.render();
     extra = { ...extra, captureMode: true, beforePlayback: () => {
       const started = startRecording(settings);
       fullSongRecording = started;
@@ -1554,9 +1535,10 @@ function offerWorldsThenStart(data, extra = {}) {
     const pendingForRange = pendingWorldStart;
     const exporting = !!(extra.exportMode || readBulkExportFromUrl());
     const signature = dualSummitsSelection({ durationMs: data.durationMs, sourceSha256: data.sourceSha256 });
-    // A cold play can open on the matched catalog while its inland stage
-    // builds. An export waits for that stage before drawing frame zero.
-    const rangeWaitMs = exporting ? Infinity : undefined;
+    // Prefer one GPU preparation. Starting a second full scene on the
+    // first phrase can stall low-memory devices and crowd out the watershed.
+    // Give a measured landscape the same bounded wait as a live handoff.
+    const rangeWaitMs = exporting ? Infinity : landscapePrint?.timeline ? IDENTITY_SONG_RANGE_WAIT_MS : undefined;
     // Only the latest preparation may land: a provisional look's terrain
     // that resolves after the whole-song identity's must not replace it.
     const terrainToken = data.terrainToken = {};
@@ -1591,7 +1573,7 @@ function offerWorldsThenStart(data, extra = {}) {
     const mine = pendingWorldStart, worldId = extra.continuationWorldId || DEFAULT_WORLD_ID;
     const ready = mine.terrainReady.then((t) => (exporting && t?.whenAll ? t.whenAll.then(() => t) : t));
     if (landscapePrint && !exporting) trackReturningRange(data, terrainToken, mine.terrainReady);
-    const terrainBudget = BIOME_WAIT_MS + (mine.waitedForTerrainLyrics ? LYRICS_START_WAIT_MS : 0);
+    const terrainBudget = (landscapePrint?.timeline ? IDENTITY_TERRAIN_GIVE_UP_MS : BIOME_WAIT_MS) + (mine.waitedForTerrainLyrics ? LYRICS_START_WAIT_MS : 0);
     const terrainWait = exporting ? ready : Promise.race([ready, new Promise((r) => setTimeout(r, terrainBudget))]);
     // A provisional look is held back briefly for the whole song: preparing
     // a scene is the heaviest work a start does, and building the opening's
@@ -2075,9 +2057,7 @@ function startTimeline(timelineData, extra = {}) {
       lyricSections: timelineData.lyricSections || null,
       syncedLyrics: timelineData.syncedLyrics || null,
       lyricSession: timelineData.lyricSession || null,
-      // SSM structure read (StructureAnalyzer), or the sample's authored
-      // sections. Null on free-time, where BiomeManager keeps its own
-      // band-energy novelty schedule.
+      // Free-time recordings use the band-energy novelty schedule.
       structure: timelineData.structure || null,
       // The raw-audio Krumhansl timeline is the authoritative live key read;
       // passing it through keeps VibeDirector/KeyDirector aligned with the
@@ -2087,8 +2067,6 @@ function startTimeline(timelineData, extra = {}) {
       // sessions learned about how this player hears a beat.
       groove,
       songSeed: pinned,
-      // The demo song's own authored cue sheet (ConductorTrack.js); always
-      // null for any uploaded/dropped file.
       conductorCues: timelineData.conductor || null,
       worldId: timelineData.worldId || lastWorldId || DEFAULT_WORLD_ID,
       // The song's matched real range, if it loaded; Simulation falls back to
@@ -2231,7 +2209,7 @@ function startTimeline(timelineData, extra = {}) {
   acc = 0;
   lastRafMs = null;
   playbackCadence.reset(); presentedFps.reset(); fpsEma = null;
-  // Fresh song, fresh button: the demo/play buttons must lose focus so a
+  // Fresh song, fresh button: the music controls must lose focus so a
   // stray keypress never re-"clicks" them.
   document.activeElement?.blur?.();
   audioEngine.restoreLevel?.(0.85);
@@ -2396,6 +2374,7 @@ function startTimeline(timelineData, extra = {}) {
     get sceneIdentity() { return sceneIdentitySnapshot(); },
     get playbackState() { return { running, paused, preparing: playbackPreparing, status: renderPlayback.status }; },
     get videoExportState() { return videoExportSession.state; },
+    ...(DEV_MODE ? { renderSongMp4, cancelSongMp4: () => videoExportSession.cancel() } : {}),
     get cameraStudioSettings() { return sim?.cameraStudioSettings || cameraStudioSettings; },
     setFixtureLevel,
     get fixtureLevel() { return fixturePerfLevel; },
@@ -2744,14 +2723,11 @@ async function resolveLyricsForAudio(identity, durationSec, vocalStem = null, { 
   }
 }
 
-/** One audio file plays as itself; SEVERAL dropped together are treated as
- *  stems of one song -- summed into a mix for analysis/playback, with each
- *  file's NAME casting its notes to a character (see Casting.js). */
+/** The newest explicit song choice owns loading and any pending playback. */
 function beginAudioSelection(source, automaticTicket = null) {
   videoExportSession.cancel();
   if (!automaticTicket) continuousPlayback.cancel();
   const ticket = audioSelections.begin(source);
-  selectionExportSettings.set(ticket, exportSetup.snapshot());
   loadGen++;
   // Keep an already playing song's whole-song analysis alive while a remote
   // choice downloads. The handoff to loadAudioFiles stops and aborts it.
@@ -2815,8 +2791,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     loaderEl.classList.remove('hidden');
     return false;
   }
-  // A second load started while this one is still analysing (another drop,
-  // a sample click) bumps loadGen -- that's the load the player
+  // A new selection during analysis bumps loadGen. That's the load the listener
   // actually wants now, so this one must bail before it commits rather than
   // clobbering it. Analysis here is the longest of any load path (band
   // separation + onset/tempo/pitch + an awaited lyrics prompt), so it's the
@@ -2880,12 +2855,10 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
 
   // A dropped audio file has real work ahead of it (band separation, onset/
   // tempo detection, pitch tracing) with no timeline yet to drive the usual
-  // percussion loading show -- so it runs visual-only (star glyph +
-  // orbiters + bar, no beat) while staged progress narrates what's
-  // happening, instead of leaving the player looking at a bare text line.
+  // pixel landscape while analysis runs.
   loaderEl.classList.add('hidden');
   hudEl.classList.add('hidden');
-  if (auditionHeadingEl) auditionHeadingEl.textContent = 'PULLING THE RECORDING APART';
+  if (auditionHeadingEl) auditionHeadingEl.textContent = 'Mapping your song';
   auditionPanelEl?.classList.remove('hidden');
   const loadShowSession = loadShow?.start(null);
   loadShow?.setStage(isStemDrop ? `Mixing ${decoded.length} stems…` : 'Separating into 7 frequency bands…', 0);
@@ -2924,7 +2897,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     // A long song starts on its opening and is analysed whole while it plays
     // (OpeningAnalysis.js). The first pass is then just the opening.
     const openingFirst = useOpeningAnalysis({
-      durationSec: audioBuffer.duration, stemDrop: isStemDrop, exporting: !!(readBulkExportFromUrl() || selectionExportSettings.get(selection)),
+      durationSec: audioBuffer.duration, stemDrop: isStemDrop, exporting: !!readBulkExportFromUrl(),
       rangeListening,
     });
     const analysis = audioToTimeline(openingFirst ? sliceAudioBuffer(audioBuffer, OPENING_SECONDS) : audioBuffer, {
@@ -3047,6 +3020,9 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     data.sourceTrack = normalizeSourceMetadata(sourceMetadata);
     data.lyricIdentity = await identityReady;
     if (isStale()) return;
+    // The fingerprint worker can still be running during a cold opening.
+    // A provisional seed must never be mistaken for a recording identity.
+    if (!data.opening) data.recordingKey = fingerprint?.key || null;
     data.sourceFileName = selectedFiles[0].name || 'song';
     data.sourceSha256 = isStemDrop ? null : decoded[0].sourceSha256;
     data.lyricSession = { generation: myGen, admissions: [] };
@@ -3066,6 +3042,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
         upgradeRidgeMusicSession(opened, full,
           running && sim && lastTimelineData === opened && !bulkExportArmed ? sim.heardTimeMs : null,
           `load-${myGen}:final`);
+        opened.recordingKey = fingerprint?.key || null;
         adoptAudioSessionAnalysis(opened, full);
         if (songprintAtmosphere && running && sim && lastTimelineData === opened && !bulkExportArmed)
           opened.songprintWeatherAdmittedMs = Math.max(0, sim.heardTimeMs ?? audioEngine?.nowMs ?? 0);
@@ -3115,7 +3092,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
       return null;
     }).catch((err) => console.warn('[lyrics] lookup failed; continuing without', err))
       .finally(() => { lyricsReady.settled = true; });
-    if (auditionHeadingEl) auditionHeadingEl.textContent = 'PULLING THE RECORDING APART';
+    if (auditionHeadingEl) auditionHeadingEl.textContent = 'Mapping your song';
     auditionPanelEl?.classList.add('hidden');
     lyricsRowEl?.classList.add('hidden');
 
@@ -3132,7 +3109,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     loadAudioFiles._preparedData = data;
     onPrepared?.();
     offerWorldsThenStart(data, { playBuffer: audioBuffer, lyricsReady,
-      recordingSettings: selectionExportSettings.get(selection), ...playbackOptions,
+      ...playbackOptions,
       localTrack: selection.source === 'library' && musicLibrary.root === libraryRoot ? localTrack : null });
     return true;
   } catch (err) {
@@ -3152,9 +3129,8 @@ function handleFile(file) {
   handleFiles([file]);
 }
 
-/** One file plays as itself. Several files dropped together are stems of one
- *  song (their filenames cast the characters). The built-in sample is a
- *  second door into the same chooser. */
+/** Browse/drop treats multiple files as synchronized stems of one recording.
+ * The folder and playlist paths select individual songs instead. */
 function handleFiles(files, { selection = null, sourceMetadata = null, localTrack = null, onPrepared = null, playbackOptions = null } = {}) {
   selection ||= beginAudioSelection('local');
   if (!audioSelections.isCurrent(selection)) return;
@@ -3509,7 +3485,8 @@ function bindUrlLoad() {
 // input -- so the click reached the input directly, bypassed this function,
 // and kept producing the dead click and the phantom keyboard on every tap
 // without ever recording a verdict. It is a real <button> now.
-browseBtnEl?.addEventListener('click', () => {
+browseBtnEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
   // Enter/Space on a focused button fires click with no pointerdown, so the
   // pointerdown listener below covers touch and mouse only. Without this the
   // chooser opens un-unlocked and the later `change` handler -- which is not
@@ -3527,92 +3504,6 @@ if (fileChooser.isAbsent) {
   revealUrlLoad('This browser has no file chooser, so files cannot be browsed'
     + ' from this page. Load a song by address instead.');
 }
-/** Authored sample (Proof) so a visitor can see Landscape without a file. */
-// The sample is deterministic (DemoSong is seeded), so its audio is rendered
-// once and every later click replays the same buffer.
-let demoSampleBuffer = null;
-const demoSongprints = new Map();
-
-async function startDemoSample() {
-  const selection = beginAudioSelection('sample');
-  cancelUrlLoad(); // the sample is a choice too, and outranks an older fetch
-  try {
-    await bootAudio();
-  } catch (err) {
-    showErrorBanner(err?.message || 'Audio is blocked. Click the page, then try again.');
-    return;
-  }
-  if (!audioSelections.isCurrent(selection)) return;
-  const song = buildDemoSong();
-  const songprintLandscapeEnabled = settings.get('songprintLandscape') === 'on';
-  const songprintAtmosphere = settings.get('songprintAtmosphere') === true;
-  const songVisualization = settings.get('songVisualization');
-  const fable = songVisualization === 'songprint2d';
-  if (!demoSampleBuffer) {
-    // Rendering ~96 s of PCM holds the main thread for about half a second:
-    // say so, and let that paint before the render starts.
-    showProgress('Preparing the sample…');
-    await nextAnimationFrame();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (!audioSelections.isCurrent(selection)) return;
-    try { demoSampleBuffer = renderDemoSongToAudioBuffer(audioEngine.ctx, song); }
-    catch (err) {
-      console.error('[sample]', err);
-      progressEl.classList.add('hidden');
-      showErrorBanner('The sample could not be prepared.');
-      return;
-    }
-  }
-  // Rendered to a buffer, so the sample plays exactly like a recording.
-  const playBuffer = demoSampleBuffer;
-  const phrases = songprintLandscapeEnabled || songprintAtmosphere;
-  const printKey = (fable ? 2 : 0) + (phrases ? 1 : 0);
-  if (printKey && !demoSongprints.has(printKey)) {
-    showProgress('Analysing the sample…');
-    try {
-      const print = await analyzeSongprintOffThread(playBuffer, { signal: selection.signal, phrases, fable });
-      if (print !== undefined && audioSelections.isCurrent(selection)) demoSongprints.set(printKey, print);
-    } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('[sample] Songprint analysis failed', err);
-    }
-    if (!audioSelections.isCurrent(selection)) return;
-  }
-  lastAudioBuffer = playBuffer;
-  lastSongName = 'Proof';
-  const energyCurves = synthesizeEnergyCurves(song.timeline, song.durationMs);
-  const barMs = (60000 / song.bpm) * 4;
-  const boundariesMs = song.sections.map((s) => s.bar0 * barMs);
-  boundariesMs.push(song.durationMs);
-  offerWorldsThenStart({
-    title: song.title,
-    songprintLandscapeEnabled,
-    songprintAtmosphere,
-    songVisualization,
-    ...(printKey ? { songprint: demoSongprints.get(printKey) ?? null } : {}),
-    bpm: song.bpm,
-    // Proof's PCM is rendered from this exact bar grid. The sweep can use
-    // its authored beat and phase without running a tempo estimator.
-    ...(fable ? { confidence: 1, phaseConfidence: 1 } : {}),
-    durationMs: song.durationMs,
-    timeline: song.timeline,
-    barGrid: song.barGrid,
-    energyCurves,
-    conductor: song.conductor,
-    structure: {
-      labels: song.sections.map((s) => s.id),
-      boundariesMs,
-      confidence: 1,
-    },
-  }, { playBuffer, recordingSettings: selectionExportSettings.get(selection) });
-}
-demoBtnEl?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  startDemoSample().catch((err) => {
-    console.error('[sample]', err);
-    showErrorBanner('The sample could not start.');
-  });
-});
-
 // Unlock the AudioContext on the gesture that opens the picker, not on
 // the later `change` event -- browsers often don't treat file-picker
 // confirmation as a user activation, so bootAudio() on change used to
@@ -3620,7 +3511,7 @@ demoBtnEl?.addEventListener('click', (e) => {
 function unlockAudio() { bootAudio().catch(() => {}); }
 dropzoneEl?.addEventListener('pointerdown', unlockAudio, { passive: true });
 
-// Dropzone-local visual feedback only (pre-game loader screen) — the actual
+// Dropzone-local visual feedback only (title screen) — the actual
 // file handling lives in the window-level listeners below so a drop lands
 // the same way whether it's on the dropzone, mid-song, or anywhere else on
 // the page.
@@ -3633,13 +3524,9 @@ dropzoneEl?.addEventListener('pointerdown', unlockAudio, { passive: true });
   dropzoneEl.classList.remove('drag');
 }));
 dropzoneEl.addEventListener('click', () => openFilePicker());
-// #dropzone is role="button" tabindex="0", but browsers don't synthesize a
-// click from Enter/Space on a plain div the way they do for a real
-// <button> -- without this the game's primary call-to-action isn't
-// keyboard-operable at all, and the keypress instead fell through to
-// beatTap() (the F/J calibration handler) once the loader is showing.
+// The drop target also receives focus when returning to the title.
 dropzoneEl.addEventListener('keydown', (e) => {
-  if (e.target !== dropzoneEl) return; // nested sample/upload controls own their keys
+  if (e.target !== dropzoneEl) return; // native upload controls own their keys
   if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
   e.preventDefault(); // Space must not also scroll the page
   openFilePicker();
@@ -3657,7 +3544,7 @@ function isLoaderVisible() { return !loaderEl.classList.contains('hidden'); }
 window.addEventListener('dragenter', (e) => {
   e.preventDefault();
   dragDepth++;
-  // The loader's own dropzone already gives drag feedback pre-game; the
+  // The loader's own dropzone already gives drag feedback on the title screen; the
   // overlay is only for "you can drop a new file right now" mid-song.
   if (dragOverlayEl && !isLoaderVisible()) dragOverlayEl.classList.add('visible');
 });
@@ -3848,7 +3735,7 @@ function frame(tRaf) {
   } catch (err) {
     // frame() has no wrapper of its own -- an uncaught throw here would abort
     // BEFORE reaching the requestAnimationFrame() call at the bottom, which
-    // freezes the entire game loop forever on the last good paint. The prime
+    // freezes the animation forever on the last good paint. The prime
     // step at song start already learned this the hard way (see its own
     // try/catch above); this is the same failure mode on every later frame.
     // Start the next frame from the current audio position; a failed step
@@ -3899,43 +3786,14 @@ function frame(tRaf) {
       console.error(`[draw] (occurrence ${drawErrors.worst.count})`, err);
     }
   }
-  // One Spectrum, the chrome half: sync the HUD CSS custom properties to
-  // the live spectral palette. Cache-gated on the quantized shift so the
-  // DOM is only touched when the song's key/form actually moves -- never
-  // per-frame style thrash.
-  if (sim.biomes && typeof sim.biomes.currentHaloColor === 'function') {
-    const tonic = sim.biomes.tonic ?? '?';
-    const shiftDeg = sim.biomes._spectralShift ? sim.biomes._spectralShift() : 0;
-    const blendTo = sim.biomes.currentBlend ? sim.biomes.currentBlend.to : '';
-    const sig = `${tonic}|${Math.round(shiftDeg / 3)}|${blendTo}`;
-    if (sig !== lastSpecSig) {
-      lastSpecSig = sig;
-      const halo = sim.biomes.currentHaloColor();
-      const tokens = { baseHue: sim.keyDirector ? ((sim.keyDirector.tonic % 12) + 12) % 12 * 30 : 0, halo };
-      const vars = cssVarMap(tokens);
-      const root = document.documentElement;
-      for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
-      // The ambient glow rides a coarser gate. Its signature can only move
-      // when this one has, so deriving it here costs nothing and keeps both
-      // reading the same palette.
-      const glowSig = `${tonic}|${Math.round(shiftDeg / GLOW_SHIFT_STEP_DEG)}|${blendTo}`;
-      if (glowSig !== lastGlowSig) {
-        lastGlowSig = glowSig;
-        root.style.setProperty('--glow-gold', vars['--spec-gold']);
-        root.style.setProperty('--glow-cool', vars['--spec-cool']);
-        root.style.setProperty('--glow-warm', vars['--spec-warm']);
-      }
-    }
-  }
-
   applyShowAudio();
 
   // Tap recalibration: drive the count while an (opt-in, 'C'-key-triggered)
   // pass is running. Never blocks the frame, pauses audio, or swallows input.
   if (recalibration.active) {
     // The exact clock the beat-anchored layer is drawn on -- Renderer and
-    // every performer evaluate `sim.timeMs - visualLagMs`, and the ring has
-    // to pulse in the same frame as the character move for the same kick or
+    // the landscape evaluate `sim.timeMs - visualLagMs`, and the ring has
+    // to pulse in the same frame as the terrain lighting for the same kick or
     // the pass measures the gap between them instead of the display. The
     // display lead is already inside simTime and must NOT be taken off
     // again here: doing so put the ring a lead (52ms) behind the visuals it
@@ -3972,7 +3830,6 @@ function frame(tRaf) {
   presentedFps.sample(tRaf, !!capture);
   if (capture) songRecorder?.captureFrame(capture, { alreadyPaced: true });
   else if (songRecorder?.recording || pendingCaptureOptions) abortRecording('Presentation failed; the recording was discarded.');
-  updateRecordReadout(tRaf);
   if (presented) visionLoop.maybeSample(tRaf, simTime);
   debugOverlay.render();
 
@@ -4064,7 +3921,6 @@ function renderResultsGrid(stats) {
     </div>`).join('');
 }
 
-// Pointer is tracked so star-children can notice the user; never moves camera.
 // Map client coords through the CSS rect into logical 1280×720 stage space.
 //
 // Windowed output excludes the contained picture's bars. Fullscreen cover
@@ -4075,35 +3931,21 @@ function clientToStage(e) {
   return clientToStageCoords(e.clientX, e.clientY, rect, STAGE_W, STAGE_H, effectivePresentation().scaling);
 }
 
-/** The title screen's living backdrop: a slow, seeded starfield + nebula +
- *  a seeded star field and nebula, drawn to the stage
- *  canvas while no song is running. Runs on its own rAF loop so the very
- *  first frame a visitor sees is already a Midio world, not a flat
- *  gradient. Cheap (a few gradient fills + mesh strokes) and stops the
- *  instant a song starts. */
+/** The title vista uses the same native pixel grid as playback. */
 function titleFrame(tRaf) {
   if (running) return;
-  if (!titleCadence.shouldDraw(tRaf, 1000 / fpsCapMs)) { titleRafHandle = requestAnimationFrame(titleFrame); return; }
-  // Rebuilt whenever the backing store changes size, not just once: the
-  // backdrop bakes its star and nebula positions against the dimensions it
-  // was constructed with, so one built for a 1920x1080 buffer draws almost
-  // entirely off-frame after a switch to 320x180 -- and the control that
-  // makes that switch lives on this very screen.
+  if (!titleCadence.shouldDraw(tRaf, 24)) { titleRafHandle = requestAnimationFrame(titleFrame); return; }
   titlePresentation ??= new PixelPresentation({ canvas, presentation: { ...presentation, cinematicPixel: false }, residency: sharedResidency() });
   titlePresentation.setFrameContext({ worldKind: null });
   const source = titlePresentation.beginFrame();
   if (!source) { titleRafHandle = requestAnimationFrame(titleFrame); return; }
   if (!titleBackdrop || titleBackdrop.width !== source.width || titleBackdrop.height !== source.height) {
+    titleBackdrop?.dispose();
     titleBackdrop = new TitleBackdrop({ seed: 1, width: source.width, height: source.height });
   }
   const ctx = source.getContext('2d');
-  ctx.clearRect(0, 0, source.width, source.height);
-  titleBackdrop.draw(ctx, tRaf / 1000, { pixelPolicy: pixelRenderPolicy(effectivePresentation()) });
+  titleBackdrop.draw(ctx, tRaf / 1000);
   titlePresentation.finishFrame();
-  // 8-bit intensive quantizes the title screen too. The song path runs this
-  // from Renderer.draw(); doing it here as well means choosing the mode
-  // visibly does something on the screen you choose it from, instead of
-  // looking inert until a song starts.
   titleRafHandle = requestAnimationFrame(titleFrame);
 }
 
@@ -4113,6 +3955,10 @@ function startTitleBackdrop() {
 }
 
 function stopTitleBackdrop() {
+  titleBackdrop?.dispose();
+  titleBackdrop = null;
+  titlePresentation?.dispose();
+  titlePresentation = null;
   if (titleRafHandle != null) {
     cancelAnimationFrame(titleRafHandle);
     titleRafHandle = null;
@@ -4121,8 +3967,7 @@ function stopTitleBackdrop() {
 
 // The legacy stage has no player zoom. Range views do: the scroll wheel and
 // a two-finger pinch fly the camera toward the pointer (RangeZoomInput.js).
-// The pointer is also tracked so the star-children can notice where the
-// user is. Client coords are mapped through the canvas rect into the
+// Map client coordinates through the canvas rect into the logical
 // 1280x720 stage space the sim draws in.
 const rangeZoomInput = attachRangeZoomInput(canvas, {
   camera: rangeUserCamera,
@@ -4341,7 +4186,7 @@ function beatTap(role = null, atMs = null) {
   // An eye-phase tap is aimed at a ring on the screen, not at the groove.
   // Feeding it to the anchor would teach BeatAnchor the display delay:
   // six consistent taps drag anchorMs toward it, and that anchor goes on
-  // steering jumps and the ensemble long after the pass ends -- and, on a
+  // steering the landscape long after the pass ends -- and, on a
   // roled tap, into the persisted groove fingerprint. It measures the
   // screen and nothing else.
   if (!eyePhase) sim.onBeatTap(tapMs, role);
@@ -4435,7 +4280,7 @@ function endRecalibration() {
 // HUD auto-fade: both button clusters fade out after a few
 // seconds with no interaction, and comes back awake on the next one. While
 // asleep, a tap on the canvas is spent entirely on waking the HUD back up --
-// it never also acts as a gameplay tap or a seek/section click, exactly the
+// it never also acts as a calibration tap or a seek/section click, exactly the
 // same "tap to unlock" beat a phone screen uses. Buttons themselves can't be
 // hit while faded at all (CSS pointer-events:none on .hud-faded), so only
 // the canvas path needs an explicit gate.
@@ -4450,14 +4295,7 @@ function wakeHud() {
   hudLeftEl?.classList.remove('hud-faded');
 }
 function hudIdleTick(nowRafMs) {
-  // A recording holds the HUD open. The stop control is in there, and a
-  // faded HUD sits under the canvas -- so letting it fade would mean the
-  // only way to end a recording is to tap the stage first, and that tap is
-  // deliberately absorbed by the wake-up handler (see car-mode.md). The
-  // player would press twice and wonder why the first did nothing. The
-  // live elapsed/size readout wants to stay on screen anyway.
-  if (songRecorder?.recording) { hudSleepAtMs = nowRafMs + HUD_FADE_MS; return; }
-  // A Sync pass holds it open too: the Sync button is how the pass ends,
+  // A Sync pass holds it open: the Sync button is how the pass ends,
   // and hunting for a control that has faded under the canvas is the
   // interruption the whole overlay is built to avoid.
   if (recalibration.active) { hudSleepAtMs = nowRafMs + HUD_FADE_MS; return; }
@@ -4542,10 +4380,12 @@ function canvasTap(p, button, atMs = null) {
   if (!p) return;
   const hit = hitTestComposerStrip(renderer, p.x, p.y, { width: STAGE_W, height: STAGE_H });
   const composer = renderer?.composer;
-  // Mouse buttons mirror the keys: left pairs with F (low), right with J
-  // (high). Anything else (middle, back/forward) stays an unroled tap rather
-  // than being silently filed as one of the two hands.
-  if (!hit) { beatTap(button === 2 ? ROLE_HIGH : button === 0 ? ROLE_LOW : null, atMs); return; }
+  // Tapping the landscape should only reveal controls. Tap timing is
+  // collected exclusively during an explicit Bluetooth sync session.
+  if (!hit) {
+    if (recalibration.active) beatTap(button === 2 ? ROLE_HIGH : ROLE_LOW, atMs);
+    return;
+  }
   if (hit.type === 'detail') return; // keep overlay open
   if (hit.type === 'strip') {
     // Toggle section detail when re-clicking the same section; always seek.
@@ -4560,13 +4400,6 @@ function canvasTap(p, button, atMs = null) {
   }
 }
 
-// The keys a player unfamiliar with the autoplay premise reaches for
-// expecting direct control -- see the keydown handler below.
-const INERT_KEYS = new Set([
-  ' ', 'Spacebar', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'w', 'W', 'a', 'A', 's', 'S', 'd', 'D',
-]);
-
 // Inputs that are controls rather than places to type.
 const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color', 'image']);
 // The keys such a control uses natively (Space/Enter are handled below).
@@ -4580,22 +4413,19 @@ function isTextEntry(el) {
 
 window.addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;
-  if (document.getElementById('videoExportDialog')?.open) return;
   // A modal chooser owns keyboard input; every key retains native
   // dialog/button behavior, including Escape.
   if (document.getElementById('plexLibraryPanel')?.open) return;
   if (document.getElementById('libraryPanel')?.open) return;
-  // Typing belongs to the field. Every shortcut below -- P, T, F/J, C and
-  // the inert WASD/arrows -- otherwise ate letters and caret keys, so
+  // Typing belongs to the field. Shortcuts otherwise ate letters, so
   // "https://" in the URL loader toggled the FPS HUD and the track list.
   // A slider or checkbox (the HUD's #rangeSeek keeps focus after a drag)
   // takes only its own navigation keys; every shortcut still works there.
   if (isTextEntry(e.target)) return;
   if (e.target?.matches?.('input') && CONTROL_NAV_KEYS.has(e.key)) return;
-  // Native controls must receive their Enter/Space default actions before
-  // the gameplay handler's inert-key guard can suppress them.
+  // Keep native activation for form controls and disclosure summaries.
   if ((e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')
-    && e.target?.closest?.('button, input, select, textarea, a')) return;
+    && e.target?.closest?.('button, input, select, textarea, a, summary')) return;
   if (running) wakeHud();
   // The bounded density stepper owns these keys even at an endpoint, so
   // a held key cannot wrap around or fall through to beat recalibration.
@@ -4631,20 +4461,21 @@ window.addEventListener('keydown', (e) => {
     sim.biomes.terrainPreview = !sim.biomes.terrainPreview;
     return;
   }
-  // Tap recalibration. Must return before the catch-all beat-tap branch at
-  // the bottom, or opening the overlay would also register a stray tap and
-  // start the anchor's session on a timestamp the player didn't mean.
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (running && (e.key === ' ' || e.key === 'Spacebar')) {
+    e.preventDefault();
+    togglePause();
+    return;
+  }
   if (e.key === 'c' || e.key === 'C') {
     if (recalibration.active) endRecalibration(); else startRecalibration();
     return;
   }
-  // The two calibration hands. Always live -- there is no mode to enter and
-  // nothing to open first; the overlay (C) is guidance, not a gate. Both feed
-  // the beat anchor exactly as any tap always has, and additionally tell the
-  // groove fingerprint WHICH drum the player was answering, which is the part
-  // an anonymous timestamp could never carry.
-  if (e.key === 'f' || e.key === 'F') { beatTap(ROLE_LOW); return; }
-  if (e.key === 'j' || e.key === 'J') { beatTap(ROLE_HIGH); return; }
+  if (running && (e.key === 'f' || e.key === 'F')) {
+    if (recalibration.active) beatTap(ROLE_LOW); else toggleFullscreen();
+    return;
+  }
+  if (running && recalibration.active && (e.key === 'j' || e.key === 'J')) { beatTap(ROLE_HIGH); return; }
 
   if (e.key === 'p' || e.key === 'P') {
     // The Show frame rate setting; saved like the menu's checkbox.
@@ -4659,24 +4490,7 @@ window.addEventListener('keydown', (e) => {
     if (e.key === '`') { debugOverlay.toggle(); return; }
     if (e.key === 'v' || e.key === 'V') { debugOverlay.toggleVision(); return; }
   }
-  // Reserved regardless of whether the debug overlay happens to be up yet.
-  if (e.key === '`' || e.key === 'v' || e.key === 'V' || e.key === 't' || e.key === 'T') return;
 
-  // Midio plays himself -- these are the keys a first-time player reaches
-  // for expecting to control him directly (no jump key exists). Letting
-  // them fall through to the catch-all beat-tap below used to mean mashing
-  // Space/arrows/WASD didn't just do nothing, it actively nudged the beat
-  // anchor and degraded sync -- the exact behavior that reads as "the
-  // controls are broken." Inert here, and preventDefault so Space/arrows
-  // don't also scroll the page.
-  if (INERT_KEYS.has(e.key)) { e.preventDefault(); return; }
-
-  // Almost any other key resyncs the player's beat anchor (BeatAnchor.js) --
-  // ignore held-key auto-repeat, modifier chords, and stray keys on a
-  // focused control (typing into a field already returned at the top).
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target?.matches?.('input')) return;
-  beatTap();
 });
 
 /** Reflects the current trim in the chip. Takes effect on the very next
@@ -4862,8 +4676,7 @@ function replaySong({ songSeed } = {}) {
   }
 }
 
-/** A reel frame's caption: its color regime, the cast palette when it has
- *  one, and where in the song it peaked. */
+/** A reel frame's caption: its color regime, the moment and where in the song it peaked. */
 function filmstripCaption(frame) {
   const at = Number.isFinite(frame.eventAtMs) ? frame.eventAtMs : frame.atMs;
   const s = Math.max(0, Math.round((at || 0) / 1000));
@@ -4903,7 +4716,7 @@ function openFilmstripModal(index) {
   filmstripModalImgEl.alt = frame.label;
   const slug = frame.label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   filmstripModalDownloadEl.href = frame.dataUrl;
-  filmstripModalDownloadEl.download = `super-midio-world-${slug}-${Math.round(frame.atMs)}ms.jpg`;
+  filmstripModalDownloadEl.download = `midio-pixel-${slug}-${Math.round(frame.atMs)}ms.jpg`;
   if (filmstripModalSaveEl) filmstripModalSaveEl.textContent = `Save ${sizeLabel(REEL_TARGET_SIZE)} PNG`;
   filmstripModalEl.classList.remove('hidden');
   syncReelSaveControls();
@@ -5228,12 +5041,11 @@ const musicLibrary = new MusicLibrary();
 // Directory and ordinary file choosers may differ on Android. A failed
 // folder probe must not disable the working Browse files control.
 const folderChooser = new FileChooserSupport({ storage: null });
-const fallbackUsesFiles = folderPickerMode({ userAgent: navigator.userAgent }) === 'files';
-if (fallbackUsesFiles && libraryFolderInputEl) {
-  libraryFolderInputEl.removeAttribute('webkitdirectory');
-  libraryFolderInputEl.removeAttribute('directory');
-  libraryFolderInputEl.accept = '.mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*';
-}
+const playlistInputEl = document.getElementById('playlistInput');
+const pickPlaylistBtn = document.getElementById('pickPlaylistBtn');
+let fallbackUsesFiles = folderPickerMode({ userAgent: navigator.userAgent }) === 'files'
+  || !('webkitdirectory' in libraryFolderInputEl);
+let useDirectoryHandle = musicLibrary.persistable && !fallbackUsesFiles;
 const randomSongBtn = document.getElementById('randomSongBtn');
 let lastLibraryTrackId = null;
 async function playRandomLibrarySong() {
@@ -5266,13 +5078,18 @@ const libraryPanel = libraryPanelEl
   })
   : null;
 
-/** Only the browsers that can actually honour a control are shown it: one
- *  that can keep a directory handle gets the picker, one that cannot gets
- *  the `webkitdirectory` input and, later, the caveat that goes with it. */
+// A directory handle, an input directory and a file list are independent
+// capabilities. Always leave a path to a multi-song playlist.
 function syncFolderControls() {
-  const canPersist = musicLibrary.persistable;
-  libraryFolderBtnEl?.classList.toggle('hidden', !canPersist);
-  libraryFolderFallbackEl?.classList.toggle('hidden', canPersist);
+  libraryFolderBtnEl.classList.toggle('hidden', !useDirectoryHandle);
+  libraryFolderFallbackEl.classList.toggle('hidden', useDirectoryHandle);
+  pickPlaylistBtn.classList.toggle('hidden', fallbackUsesFiles);
+  if (fallbackUsesFiles) {
+    libraryFolderInputEl.removeAttribute('webkitdirectory');
+    libraryFolderInputEl.removeAttribute('directory');
+    libraryFolderInputEl.accept = playlistInputEl.accept;
+  }
+  renderLibraryHome();
 }
 
 function renderLibraryHome() {
@@ -5280,26 +5097,15 @@ function renderLibraryHome() {
   const tracks = musicLibrary.tracks;
   const hasLibrary = tracks.length > 0;
   libraryHomeEl.classList.toggle('hidden', !hasLibrary);
-  // With a library on screen, dropping a file is the secondary way in, so
-  // the dropzone stops being the loudest thing on the page.
-  dropzoneEl?.classList.toggle('isSecondary', hasLibrary);
-  // Once there IS a folder, the row below stops being an invitation and
-  // becomes a way to swap it -- so it says that instead of re-pitching the
-  // privacy line to someone who already accepted it.
-  const useFiles = !musicLibrary.persistable && fallbackUsesFiles;
-  const folderLabel = useFiles
-    ? (hasLibrary ? 'Choose music files again' : 'Select music files')
+  const folderLabel = fallbackUsesFiles
+    ? (hasLibrary ? 'Change playlist' : 'Make playlist')
     : (hasLibrary ? 'Change folder' : 'Use a music folder');
   if (libraryFolderBtnEl) libraryFolderBtnEl.textContent = folderLabel;
   if (libraryFolderFallbackEl) libraryFolderFallbackEl.textContent = folderLabel;
   if (libraryFolderHintEl) {
-    libraryFolderHintEl.textContent = useFiles
-      ? 'Select multiple songs in your music folder. They stay on this device; select them again after reloading.'
-      : (hasLibrary
-        ? `Reading from ${musicLibrary.root?.name || 'your folder'}.`
-        : (musicLibrary.persistable
-          ? 'Choose it once and it stays. Your files never leave the device — the folder is read straight off your disk.'
-          : 'Choose a folder from this device. Select it again after reloading to play its songs.'));
+    libraryFolderHintEl.textContent = fallbackUsesFiles
+      ? 'Choose several files for a playlist on this device.'
+      : 'Drop a song here or choose a folder for a playlist.';
   }
   if (!hasLibrary) return;
 
@@ -5339,10 +5145,10 @@ function renderLibraryHome() {
   if (libraryHomeNoteEl) {
     // A library that cannot be read right now has to say so here, not fail
     // silently when something is clicked.
-    const needsFolder = !musicLibrary.playable;
+    const needsFolder = !musicLibrary.playable && !musicLibrary.root?.handle;
     libraryHomeNoteEl.classList.toggle('hidden', !needsFolder);
     libraryHomeNoteEl.textContent = needsFolder
-      ? 'Pick the folder again to play from it — this browser can’t reopen it on its own.'
+      ? 'Select your music again to play these tracks after reloading.'
       : '';
   }
 }
@@ -5356,6 +5162,9 @@ musicLibrary.subscribe(() => {
     // list (or a handle whose IndexedDB write failed) works now but cannot
     // be reopened after reload.
     persistable: !!musicLibrary.root?.persistable,
+    hasHandle: !!musicLibrary.root?.handle,
+    playable: musicLibrary.playable,
+    filesOnly: fallbackUsesFiles,
     trackCount: musicLibrary.tracks.length,
   });
   libraryPanel.setTracks(musicLibrary.tracks);
@@ -5367,7 +5176,8 @@ function openLibrary() {
   unlockAudio();
   libraryPanelEl.classList.remove('hidden');
   if (!libraryPanelEl.open) libraryPanelEl.showModal();
-  libraryPanel?.focusSearch();
+  if (window.matchMedia('(pointer: coarse)').matches) libraryPanel?.closeBtn.focus();
+  else libraryPanel?.focusSearch();
 }
 
 /**
@@ -5438,41 +5248,42 @@ async function playLibraryTrack(track, { automaticTicket = null, continuationWor
   }
 }
 
+function folderError(message) {
+  if (libraryPanelEl?.open) libraryPanel?.setStatus(message);
+  else showErrorBanner(message);
+}
+
 async function chooseMusicFolder() {
-  if (!musicLibrary.persistable) {
-    if (!fallbackUsesFiles && libraryFolderInputEl) {
-      libraryFolderInputEl.setAttribute('webkitdirectory', '');
-      libraryFolderInputEl.setAttribute('directory', '');
-      libraryFolderInputEl.removeAttribute('accept');
-    }
-    // Folder chooser support can differ from ordinary file selection.
-    if (fallbackUsesFiles) openFilePicker(libraryFolderInputEl);
-    else folderChooser.open(libraryFolderInputEl, () => {
-      showErrorBanner('This browser could not open a folder chooser. Select music files instead.');
-    });
+  if (fallbackUsesFiles) {
+    openFilePicker(libraryFolderInputEl);
+    unlockAudio();
     return;
   }
-  try {
-    await musicLibrary.pickFolder({
-      // The picker has closed and the walk is about to start: open the
-      // library NOW. It used to open only once the scan finished, which on
-      // a real music folder is minutes of a screen that looks like the
-      // button did nothing.
-      // The status line is the panel's own: see LibraryPanel.setScanning,
-      // which has the folder name and the running total together.
-      onRootChosen: () => openLibrary(),
+  if (!useDirectoryHandle) {
+    folderChooser.open(libraryFolderInputEl, () => {
+      // The first click has expired. Configure the next click for ordinary
+      // multi-select, without changing the independent Browse files probe.
+      fallbackUsesFiles = true;
+      syncFolderControls();
+      folderError('This browser could not open folders. Choose Make playlist to select songs.');
     });
-  } catch (err) {
-    console.warn('[library] folder scan failed', err);
-    showErrorBanner('Could not read that folder: ' + (err?.message || err));
-  } finally {
-    libraryPanel?.render();
-    syncFolderControls();
+    unlockAudio();
+    return;
   }
-  // Audio is booted after the picker, never before it: constructing the
-  // engine takes time the browser counts against the gesture that opened
-  // the picker.
-  unlockAudio();
+  let chosen = false;
+  try {
+    await musicLibrary.pickFolder({ onRootChosen() { chosen = true; openLibrary(); } });
+  } catch (err) {
+    if (!chosen) {
+      // Some embedded browsers expose showDirectoryPicker but reject it
+      // even on a trusted click. Retrying it can never open those folders.
+      useDirectoryHandle = false;
+      syncFolderControls();
+      folderError('Folder access unavailable. Try the folder button again for a one-time import, or choose Make playlist.');
+    } else {
+      folderError('Could not read that folder: ' + (err?.message || err));
+    }
+  }
 }
 
 async function rescanLibrary() {
@@ -5531,7 +5342,11 @@ libraryOpenBtnEl?.addEventListener('click', openLibrary);
 libraryFolderBtnEl?.addEventListener('click', chooseMusicFolder);
 // Was a <label> wrapping #libraryFolderInput; same bypass, same fix.
 libraryFolderFallbackEl?.addEventListener('click', chooseMusicFolder);
-libraryFolderInputEl?.addEventListener('change', async (e) => {
+pickPlaylistBtn.addEventListener('click', () => {
+  openFilePicker(playlistInputEl);
+  unlockAudio();
+});
+for (const input of [playlistInputEl, libraryFolderInputEl]) input.addEventListener('change', async (e) => {
   // Copy BEFORE clearing: `e.target.files` is a live FileList view of the
   // input, so resetting the value empties the list the scan is about to
   // read. Clearing is still required, or re-picking the same folder never
@@ -5542,7 +5357,7 @@ libraryFolderInputEl?.addEventListener('change', async (e) => {
   unlockAudio();
   libraryPanel?.setBusy(true, 'Reading folder…');
   try {
-    await musicLibrary.adoptFileList(files, { onRootChosen: () => openLibrary() });
+    await musicLibrary.adoptFileList(files, { name: 'Playlist', onRootChosen: () => openLibrary() });
   } catch (err) {
     console.warn('[library] file selection failed', err);
     showErrorBanner('Could not read those music files: ' + (err?.message || err));
@@ -5560,114 +5375,18 @@ libraryPanelEl?.addEventListener('cancel', (e) => {
   closeLibrary();
 });
 
-// Some Android browsers expose a folder chooser that their file manager
-// cannot actually complete. Keep an ordinary multi-select route alongside it.
-if (/Android/i.test(navigator.userAgent) && !musicLibrary.persistable && !fallbackUsesFiles && libraryFolderInputEl) {
-  const selectFilesBtn = document.createElement('button');
-  selectFilesBtn.type = 'button';
-  selectFilesBtn.className = 'ghostbtn libraryFolderBtn';
-  selectFilesBtn.textContent = 'Select music files instead';
-  selectFilesBtn.addEventListener('click', () => {
-    libraryFolderInputEl.removeAttribute('webkitdirectory');
-    libraryFolderInputEl.removeAttribute('directory');
-    libraryFolderInputEl.accept = '.mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*';
-    openFilePicker(libraryFolderInputEl);
-  });
-  libraryFolderFallbackEl?.after(selectFilesBtn);
-}
 syncFolderControls();
-renderLibraryHome();
 musicLibrary.init().catch((err) => console.warn('[library] could not be loaded', err));
 
 // ===================================================================
-// VIDEO EXPORT
-//
-// Recording the show to a file. The interesting problem is not capture --
-// MediaRecorder does that -- it is sync, and why a recording has it when a
-// mirrored or projected screen does not: here the picture and the sound are
-// two tracks stamped from one clock, so a show choreographed to the beat
-// stays on it. On a car head unit fed by a projection dongle they arrive by
-// different paths with independent latency, which is what the Bluetooth
-// trim in the HUD exists to fight. A file does not need the trim.
-//
-// The other thing this owns is honesty about the format. See VideoExport.js:
-// `MediaRecorder.isTypeSupported('video/mp4')` can answer yes and then hand
-// back VP9 in an MP4 wrapper, which a head unit refuses. What the player is
-// told comes from the bytes of the finished file, not the extension.
-// ===================================================================
-
-// Frame-by-frame export is separate from the retired real-time recorder below.
-// It uses the same immutable performance and fixed clock as offline rendering.
-const videoDialog = document.getElementById('videoExportDialog');
-const videoStatus = document.getElementById('videoExportStatus');
-const videoProgress = document.getElementById('videoExportProgress');
-const videoStart = document.getElementById('videoExportStart');
-const videoCancel = document.getElementById('videoExportCancel');
-const videoResolution = document.getElementById('videoExportResolution');
-const videoFps = document.getElementById('videoExportFps');
-const videoDownload = document.getElementById('videoExportDownload');
-let videoDownloadUrl = null;
-syncVideoOutputSettings();
-
+// Automated render checks can exercise the offline encoder with ?dev=1.
+// The live player has no video buttons, modal or export settings.
 function videoOutputSettings() {
   return resolveMp4ExportSettings({ resolutionId: settings.get('mp4Resolution'), fps: settings.get('mp4Fps') });
 }
-function syncVideoOutputSettings() {
-  const output = videoOutputSettings();
-  videoResolution.value = output.resolutionId;
-  videoFps.value = String(output.fps);
-  const durationMs = lastAudioBuffer ? lastAudioBuffer.length / lastAudioBuffer.sampleRate * 1000 : 0;
-  document.getElementById('videoExportSummary').textContent = `${output.width} × ${output.height} · ${output.fps} fps`
-    + (durationMs ? ` · ${formatDuration(durationMs)} · about ${formatBytes(estimateMp4ExportBytes(output, durationMs))}` : ' · Load a song first');
-  videoStart.disabled = videoExportSession.busy || !lastAudioBuffer || !lastTimelineData;
-}
-function syncVideoExportState(state) {
-  document.getElementById('videoExportFields').disabled = state.busy;
-  videoStart.disabled = state.busy || !lastAudioBuffer || !lastTimelineData;
-  videoCancel.hidden = !state.busy;
-  document.getElementById('videoExportClose').textContent = state.busy ? 'Cancel export' : 'Close';
-  videoProgress.hidden = !state.busy;
-  videoProgress.value = state.progress || 0;
-  const messages = { preparing: 'Preparing the complete song and checking H.264/AAC support…',
-    encoding: `Rendering frame ${state.frame || 0} of ${state.totalFrames || '…'} · ${Math.floor((state.progress || 0) * 100)}%`,
-    finalizing: 'Finishing the MP4…', restoring: 'Restoring playback…',
-    cancelled: 'Export cancelled. Playback restored.', complete: 'MP4 ready.', error: state.error };
-  videoStatus.textContent = messages[state.phase] || '';
-  syncCameraStudio();
-}
-function openVideoExport() {
-  continuousPlayback.cancel();
-  if (displayDialog?.open) displayDialog.close();
-  syncVideoOutputSettings();
-  if (!videoExportSession.busy) videoStatus.textContent = lastAudioBuffer
-    ? 'Your current scene, camera, seed and detail settings will be used for the whole song.'
-    : 'Load a song with audio, then open Export video again.';
-  if (!videoDialog.open) videoDialog.showModal();
-}
-for (const id of ['videoExportBtn', 'completeVideoExportBtn']) {
-  document.getElementById(id)?.addEventListener('click', openVideoExport);
-}
-videoResolution.addEventListener('change', () => {
-  settings.set('mp4Resolution', videoResolution.value);
-  syncVideoOutputSettings();
-});
-videoFps.addEventListener('change', () => {
-  settings.set('mp4Fps', Number(videoFps.value));
-  syncVideoOutputSettings();
-});
-videoDialog.addEventListener('keydown', event => event.stopPropagation());
-videoDialog.addEventListener('cancel', event => {
-  if (videoExportSession.busy) { event.preventDefault(); videoExportSession.cancel(); }
-});
-document.getElementById('videoExportClose').addEventListener('click', () => {
-  if (videoExportSession.busy) videoExportSession.cancel(); else videoDialog.close();
-});
-videoCancel.addEventListener('click', () => videoExportSession.cancel());
-videoStart.addEventListener('click', () => { renderSongMp4(); });
-
 async function renderSongMp4() {
   if (videoExportSession.busy || reelSaver.busy || snapshotBusy || bulkExportArmed) return;
-  if (!lastAudioBuffer || !lastTimelineData) { videoStatus.textContent = 'Load a song with audio before exporting.'; return; }
+  if (!lastAudioBuffer || !lastTimelineData) throw Error('Load a recording before exporting.');
   const data = lastTimelineData, audioBuffer = lastAudioBuffer, generation = loadGen;
   const settings = videoOutputSettings();
   const studio = normalizeCameraStudioSettings(cameraStudioSettings);
@@ -5681,9 +5400,8 @@ async function renderSongMp4() {
       suggestedName: filename, types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }],
     }) : Promise.resolve(null);
     fileChoice.catch(() => {});
-  } catch (error) { videoStatus.textContent = error.message; return; }
+  } catch (error) { return { error: error.message }; }
   continuousPlayback.cancel();
-  videoDownload.hidden = true;
   let restore = null, ownSim = null, touched = false, writable = null, encoderOwnsFile = false;
   const isCurrent = () => loadGen === generation && lastTimelineData === data && (!ownSim || sim === ownSim || !sim);
   const check = signal => { if (signal.aborted || !isCurrent()) throw new DOMException('Video export cancelled.', 'AbortError'); };
@@ -5773,29 +5491,13 @@ async function renderSongMp4() {
         updatePauseButtonUI(); fitCanvas(); syncCameraStudio();
       },
     });
-    if (!result) return;
-    if (result.blob) {
-      if (videoDownloadUrl) URL.revokeObjectURL(videoDownloadUrl);
-      videoDownloadUrl = URL.createObjectURL(result.blob);
-      videoDownload.href = videoDownloadUrl; videoDownload.download = filename;
-      videoDownload.hidden = false; videoDownload.click();
-    }
-    videoStatus.textContent = `${result.blob ? 'MP4 ready to save' : 'MP4 saved'} · ${result.width} × ${result.height} · ${result.fps} fps · ${result.frames.toLocaleString()} frames with music · ${formatBytes(result.bytes)}`;
-  } catch (error) { videoStatus.textContent = `Export failed: ${error.message || error}`; }
+    if (result?.blob) downloadBlob(result.blob, filename);
+    return result;
+  } catch (error) { return { error: error.message || String(error) }; }
   finally {
     if (writable && !encoderOwnsFile) { try { await writable.abort(); } catch { /* The file was never committed. */ } }
   }
 }
-
-const recordBtnEl = document.getElementById('recordBtn');
-const recordStatusEl = document.getElementById('recordStatus');
-const cancelExportBtn = document.getElementById('cancelExportBtn');
-// Video recording is no longer offered. Keep legacy playback hooks inert while
-// the capture pipeline remains available to offline tooling.
-const exportSetup = { snapshot: () => null, setBusy: () => {}, setDuration: () => {},
-  render: () => {}, candidate: null, toggle: { checked: false } };
-const exportNoteEl = document.getElementById('exportNote');
-
 
 let songRecorder = null;
 let recordingFinalization = null;
@@ -5850,12 +5552,11 @@ function beginRecorder(options) {
     syncRecordUI();
     return false;
   }
-  recordReadoutAtMs = 0;
   syncRecordUI();
   return true;
 }
 
-function startRecording(options = exportSetup.settings) {
+function startRecording(options) {
   const recorder = ensureRecorder();
   if (!recorder?.candidate) {
     showErrorBanner('This browser cannot record video.');
@@ -5887,9 +5588,7 @@ function finishRecording() {
   recordingFinalization = recorder.stop({ drain: true }).then((result) => {
     syncRecordUI();
     if (!result) {
-      setExportNote(recorder.stopReason === 'error' && recorder.error
-        ? `Recording failed before anything was saved: ${recorder.error}`
-        : 'Nothing was captured — the recording was too short to save.', 'isWarning');
+      showErrorBanner(recorder.error || 'The recording was too short to save.');
       return;
     }
     const fileName = exportFileName({
@@ -5898,18 +5597,6 @@ function finishRecording() {
       ext: result.candidate?.ext || 'mp4',
     });
     downloadBlob(result.blob, fileName);
-    const notice = document.getElementById('exportSaved');
-    const cadence = result.capture ? ` · ${Math.round(result.capture.averageFps)}/${result.capture.requestedFps} fps drawn` : '';
-    const early = describeEarlyStop(result);
-    notice.textContent = early
-      ? `${early.title} · ${early.detail} · ${describeResult(result)}`
-      : `Video saved · ${describeResult(result)}${cadence}`;
-    notice.hidden = false;
-    setTimeout(() => { notice.hidden = true; }, 12000);
-    setExportNote(
-      early ? `${early.title}: ${fileName} — ${early.detail} ${describeResult(result)}` : `Saved ${fileName} — ${describeResult(result)}`,
-      early?.tone || (result.codec && result.codec !== 'H.264' ? 'isWarning' : 'isResult'),
-    );
   }).catch((err) => {
     console.error('[export] failed', err);
     showErrorBanner('Could not save the recording: ' + (err?.message || err));
@@ -5926,7 +5613,7 @@ function abortRecording(message) {
   songRecorder?.cancel();
   if (!active) return;
   captureClock.release(audioEngine?.nowMs || 0);
-  setExportNote(message, 'isWarning');
+  showErrorBanner(message);
   syncRecordUI();
 }
 
@@ -5946,65 +5633,13 @@ function downloadBlob(blob, fileName) {
   }
 }
 
-function setExportNote(text, className = '') {
-  if (!exportNoteEl) return;
-  exportNoteEl.textContent = text;
-  exportNoteEl.classList.toggle('isResult', className === 'isResult');
-  exportNoteEl.classList.toggle('isWarning', className === 'isWarning');
-}
-
 function syncRecordUI() {
   const arming = !!pendingCaptureOptions;
   const active = !!songRecorder?.recording;
   const finalizing = !!songRecorder?.finalizing;
   const busy = active || arming || finalizing;
-  recordBtnEl?.setAttribute('aria-pressed', String(active || arming));
-  recordBtnEl?.setAttribute('title', active
-    ? 'Stop recording and save the video'
-    : arming ? 'Cancel recording before capture begins'
-    : 'Record the show to a video file from this moment. Press again to stop and save.');
-  recordStatusEl?.classList.toggle('hidden', !active && !arming);
-  if (arming && recordStatusEl) recordStatusEl.textContent = 'Aligning capture…';
-  if (recordBtnEl) recordBtnEl.disabled = finalizing;
-  exportSetup.setBusy(busy);
-  cancelExportBtn?.classList.toggle('hidden', !active && !arming);
   for (const control of [rangeSeekEl, document.getElementById('rangeRestart')]) if (control) control.disabled = busy;
 }
-
-/** Elapsed time and file size while recording.
- *
- *  Called from the render loop but throttled to twice a second: the readout
- *  is seconds and megabytes, so writing it sixty times a second would be
- *  fifty-nine layout invalidations nobody can read, during the one part of
- *  the app that is already spending every frame it has. */
-const RECORD_READOUT_MS = 500;
-let recordReadoutAtMs = 0;
-
-function updateRecordReadout(tRaf = 0) {
-  if (!recordStatusEl || !songRecorder?.recording) return;
-  if (tRaf < recordReadoutAtMs) return;
-  recordReadoutAtMs = tRaf + RECORD_READOUT_MS;
-  // Size only once there is one. Chromium's MP4 muxer can hold everything
-  // until the recording stops rather than emitting per timeslice, and a
-  // readout sitting on "0 B" thirty seconds in reads as broken when it is
-  // merely early.
-  const stats = songRecorder.captureStats;
-  const elapsed = `${formatElapsed(songRecorder.elapsedMs)} · ${Math.round(stats.averageFps)}/${stats.requestedFps} fps drawn`;
-  recordStatusEl.textContent = songRecorder.bytes > 0
-    ? `${elapsed} · ${formatBytes(songRecorder.bytes)}`
-    : elapsed;
-}
-
-recordBtnEl?.addEventListener('click', () => {
-  if (songRecorder?.recording || pendingCaptureOptions) finishRecording();
-  else if (!songRecorder?.finalizing) startRecording();
-});
-cancelExportBtn?.addEventListener('click', () => {
-  abortRecording('Export cancelled.');
-  backToTitle();
-});
-
-syncRecordUI();
 
 // The title has a presentation owner before there is a song simulation.
 if (!window.__SMW) window.__SMW = {

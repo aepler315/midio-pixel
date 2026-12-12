@@ -68,10 +68,20 @@ See [verification usage](docs/verification.md) for approvals, CI tiers and failu
 - Keep geographic provenance, source lattice, ridge/spur structure, coherent
   metres and shared CPU/GPU deformation. Catalog geography differs from composed
   artworks; label placement/relief changes honestly.
-- Current Look is Cinematic, terrain grids are pixelated, sky is deliberately
-  smooth, pixel scaling is Uniform. Depth, Pixel/Palette looks, real-time video
-  recording and old cast/performer features are retired. Frame-by-frame MP4 export
-  and optional Camera Studio are current; see their docs rather than old recorder UI.
+- One Landscape grid covers ground, trees, water, sky, clouds, mist, illumination,
+  weather, particles, reflections and type. Preserve nearest-neighbour output and
+  native-resolution captures. The saved Cinematic label selects lighting. Depth
+  detail is continuous in world metres, independent of the historic scale switch.
+- Use [the wilderness guide](docs/wilderness.md) for the historical implementations.
+  At 17:33 in #245, warm mist lies below visible ridges. Keep an open foreground,
+  distinct silhouettes and occasional small amber and turquoise light. Reserve the
+  electrical crest for musical arrivals. Review motion around the inversion.
+- Preserve file, folder, playlist, pause, fullscreen and Android fallback behavior.
+  Keep generated audio in test fixtures only. Developer capture tools must stay
+  out of the player. Keep actors, platforms, boats and waveform overlays absent.
+- Exercise recording identity on a cold load and replay. Check confluence heights,
+  centerline crossings, lake outlets, camera clearance and visible distance travelled.
+  Check terrain fallback, worker abort and a complete track under the mobile budget.
 - Heard song time controls construction, camera and weather. Seek/replay and late
   analysis must reconstruct consistent states. Preserve fallback on denied assets,
   shader failure, cancelled generations or memory admission; no blank active scene.

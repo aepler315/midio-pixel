@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RangeSkyRenderer } from '../src/world/alpine/RangeSkyRenderer.js';
+import { RangeSkyRenderer, CLOUD_WIDTH, CLOUD_HEIGHT } from '../src/world/alpine/RangeSkyRenderer.js';
 
 const pose = { eyeM: [0, 2500, 0], targetM: [0, 3500, -40000], fovYDeg: 50, aspect: 16 / 9 };
 function context() {
@@ -41,7 +41,7 @@ test('storm clouds have finite parallax during terrain-camera travel', () => {
 test('clear-cloud drawing has finite travel parallax as well as camera rotation', () => {
   const sky = new RangeSkyRenderer();
   for (const name of ['_stars', '_aurora', '_bodies']) sky[name] = () => {};
-  sky._cloud = () => ({ width: 192, height: 128 });
+  sky._cloud = () => ({ width: CLOUD_WIDTH, height: CLOUD_HEIGHT });
   const draw = camera => {
     const calls = [], ctx = context();
     ctx.translate = (...values) => calls.push(['translate', ...values]);
@@ -64,7 +64,7 @@ test('storm tint keeps cloud interior luminance before applying its alpha mask',
     createLinearGradient: () => ({ addColorStop() {} }), fillRect() {},
     drawImage() { operations.push(this.globalCompositeOperation); } };
   const sky = new RangeSkyRenderer({ makeCanvas: () => ({ width: 0, height: 0, getContext: () => tint }) });
-  sky._cloud = () => ({ width: 192, height: 128 });
+  sky._cloud = () => ({ width: CLOUD_WIDTH, height: CLOUD_HEIGHT });
   try {
     sky._stormClouds(context(), [{ id: 'bank0', x: 640, y: 100, w: 300, h: 100, alpha: .8 }],
       { dark: [26, 31, 39], lit: [70, 76, 86], directGain: .35 });

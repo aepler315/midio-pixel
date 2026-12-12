@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Music-reactive pixel landscapes with smooth skies and automatic performance.",
+  "description": "Recording-seeded pixel wilderness with terrain-aware weather and continuous flight.",
   "scripts": {
     "start": "node tools/serve.js",
     "dev": "node tools/serve.js 8080",

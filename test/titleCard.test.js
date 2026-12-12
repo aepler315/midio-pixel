@@ -81,11 +81,12 @@ test('the deferred composite draws the card on the heard time snapshotted with i
   assert.equal(cardDraws(TITLE_CARD_END_MS + 1, 0), 0);
 });
 
-test('text the pixel font cannot draw uses the smooth card instead of code points', () => {
+test('text the pixel font cannot draw stays inside the native raster without a full-screen plate', () => {
   const card = titleCardFor({ title: '山の歌' });
   assert.equal(layoutPixelTitleCard(card, { grid: CLASSIC }), null);
   const ctx = recordingContext();
   drawPixelTitleCard(ctx, card, 500, { grid: CLASSIC });
+  assert.ok(!ctx.calls.some(([name]) => name === 'scale' || name === 'fillRect'));
   assert.ok(ctx.calls.some(([name, text]) => name === 'fillText' && text === '山の歌'));
 });
 

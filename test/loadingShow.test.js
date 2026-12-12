@@ -45,7 +45,7 @@ test('loop length is a whole number of bars and covers the last hit', () => {
 function fakeCtx2d() {
   const noop = () => {};
   return {
-    clearRect: noop, save: noop, restore: noop, beginPath: noop, closePath: noop,
+    fillRect: noop, clearRect: noop, save: noop, restore: noop, beginPath: noop, closePath: noop,
     moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
     fill: noop, stroke: noop, arc: noop, ellipse: noop, translate: noop, rotate: noop, scale: noop,
     set fillStyle(v) {}, set strokeStyle(v) {}, set lineWidth(v) {}, set globalAlpha(v) {},

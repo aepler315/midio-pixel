@@ -22,7 +22,7 @@ test('all Camera Studio and MP4 preferences have saved, live registry definition
     const def = SETTINGS.find(item => item.id === id);
     assert.ok(def, `${id} is registered`);
     assert.equal(def.persist, 'saved'); assert.equal(def.lifecycle, 'live');
-    assert.notEqual(def.ui, false); assert.notEqual(def.share, false);
+    assert.equal(def.ui, !mp4Ids.includes(id)); assert.notEqual(def.share, false);
     assert.ok(def.storage?.read && def.storage?.write && def.storage?.clear);
   }
   assert.equal(normalizeValue(settingDefinition('cameraStudioDistance'), 100), 1.8);
@@ -91,25 +91,20 @@ test('malformed and denied preference storage fall back without blocking session
 });
 
 const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-test('MP4 dialog reads URL/store values and reset live, without saving them on open', () => {
+test('offline MP4 tools retain settings but the player has no export controls', () => {
   const store = new SettingsStore({ search: '?mp4Resolution=1440p&mp4Fps=60', storage: memoryStorage() });
   const start = main.indexOf('function videoOutputSettings() {');
-  const end = main.indexOf('\nfunction syncVideoExportState', start);
-  const summary = {};
-  const context = vm.createContext({ settings: store, videoResolution: {}, videoFps: {},
-    resolveMp4ExportSettings: value => ({ ...value, width: 2560, height: 1440 }),
-    lastAudioBuffer: null, lastTimelineData: null, videoStart: {}, videoExportSession: { busy: false },
-    document: { getElementById: () => summary }, formatDuration: String, formatBytes: String, estimateMp4ExportBytes: () => 0,
-  });
+  const end = main.indexOf('\n}', start) + 2;
+  const context = vm.createContext({ settings: store, resolveMp4ExportSettings: value => value });
   vm.runInContext(main.slice(start, end), context);
-  context.syncVideoOutputSettings();
-  assert.equal(context.videoResolution.value, '1440p'); assert.equal(context.videoFps.value, '60');
-  assert.equal(context.videoOutputSettings().fps, 60);
+  assert.deepEqual({ ...context.videoOutputSettings() }, { resolutionId: '1440p', fps: 60 });
   assert.deepEqual(store.storage.writes, []);
-  store.resetAll(); context.syncVideoOutputSettings();
-  assert.equal(context.videoResolution.value, '1080p'); assert.equal(context.videoFps.value, '30');
+  store.resetAll();
+  assert.deepEqual({ ...context.videoOutputSettings() }, { resolutionId: '1080p', fps: 30 });
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /videoExport|recordBtn|demoBtn|Export video|Play a sample/i);
+  assert.doesNotMatch(main, /DemoSong|demoBtn|startDemoSample/);
 });
-
 
 test('store camera changes and reset update the running simulation and mounted controls', () => {
   const start = main.indexOf('let landscapeRendererDirty = false;');

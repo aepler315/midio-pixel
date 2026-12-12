@@ -5,7 +5,7 @@
 // parameters, persistence across reloads, reset, saving overrides, share
 // links, the basic menu controls, keyboard reach, touch-target size,
 // horizontal overflow, and screenshots. With --playback (desktop) it also
-// plays the generated sample on the painted Range and changes live and
+// plays a local WAV fixture on the painted Range and changes live and
 // renderer-lifecycle settings mid-song, checking the audio and seed carry
 // over. --v2 restarts the 3D landscape renderer mid-song on the machine's GPU
 // (SETTINGS_SMOKE_GL=swiftshader for software GL) and checks frames keep
@@ -18,6 +18,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { loadPlaybackFixture } from './lib/playback-fixture.mjs';
 import { snapshotSource, serveSnapshot } from './lib/visual-evaluation-server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +36,14 @@ const scenarios = [
 ];
 const report = { status: 'running', startedAt: new Date().toISOString(), scenarios: [],
   limits: ['Chromium device emulation; no Android OS, head-unit hardware or physical touch input.'] };
+
+async function setSetting(page, id, value) {
+  const result = await page.evaluate(async ([key, next]) => {
+    const { appSettings } = await import('/src/config/appSettings.js');
+    return appSettings().set(key, next);
+  }, [id, value]);
+  assert.ok(result.ok, result.reason || id);
+}
 
 async function exercise(browser, base, scenario) {
   const row = { id: scenario.id, checks: [], status: 'running' };
@@ -73,11 +82,12 @@ async function exercise(browser, base, scenario) {
       const rows = id => document.querySelectorAll(`#settingsPanel [data-setting="${id}"]`).length;
       return {
         total: SETTINGS.length,
+        external: SETTINGS.filter(d => isMenuSetting(d) && d.control === 'external').length,
         menu: SETTINGS.filter(isMenuSetting).filter(d => d.control !== 'external').map(d => ({ id: d.id, rows: rows(d.id) })),
         hidden: SETTINGS.filter(d => !isMenuSetting(d)).map(d => ({ id: d.id, rows: rows(d.id) })),
       };
     });
-    assert.equal(placement.total, 63);
+    assert.equal(placement.total, placement.menu.length + placement.external + placement.hidden.length);
     assert.ok(placement.menu.length >= 10);
     assert.deepEqual(placement.menu.filter(d => d.rows !== 1), [], JSON.stringify(placement.menu));
     assert.deepEqual(placement.hidden.filter(d => d.rows !== 0), [], JSON.stringify(placement.hidden));
@@ -86,13 +96,9 @@ async function exercise(browser, base, scenario) {
     assert.equal(await page.locator('#generalQuality').count(), 0);
     assert.equal(await page.locator('#stageFps').count(), 0);
   });
-  await check('the export dialog keeps one navigation entry; Camera Studio navigation is not in the menu', async () => {
-    const button = page.locator('#settingsPanel button[data-control-target="mp4Export"]');
-    assert.equal(await button.count(), 1);
-    assert.equal(await button.isVisible(), true);
-    assert.equal(await button.locator('xpath=ancestor::*[@data-setting]').count(), 0, 'navigation is not a setting value input');
+  await check('no video controls or extra Camera Studio navigation in the player', async () => {
+    assert.equal(await page.locator('#videoExportDialog, #videoExportBtn, #setting-control-mp4Export, [data-control-target="mp4Export"]').count(), 0);
     assert.equal(await page.locator('#settingsPanel button[data-control-target="cameraStudio"]').count(), 0);
-    assert.equal(await page.locator('#setting-control-mp4Export').isEnabled(), true, 'video output preferences can be chosen before loading a song');
   });
   await check('URL overrides are marked and listed, and not saved', async () => {
     assert.match(await page.locator('[data-setting="rangePace"] .settingBadges').innerText(), /page address/i);
@@ -212,14 +218,11 @@ async function exercise(browser, base, scenario) {
   await check('grouped external preferences remain visible, shareable and individually resettable in Diagnostics', async () => {
     await page.goto(base + '/?cameraStudioDistance=1.4&mp4Fps=60');
     await openSettings();
-    assert.match(await page.locator('.settingsOverrides').innerText(), /Camera distance.*Video export frame rate/);
+    assert.match(await page.locator('.settingsOverrides').innerText(), /Camera distance/);
+    assert.doesNotMatch(await page.locator('.settingsOverrides').innerText(), /Video export/);
     const before = await page.evaluate(() => ({ camera: localStorage.getItem('midio.cameraStudio.v1'), mp4: localStorage.getItem('midio.mp4Export.v1') }));
-    await page.locator('#setting-control-mp4Export').click();
-    assert.equal(await page.locator('#videoExportFps').inputValue(), '60');
-    assert.deepEqual(await page.evaluate(() => ({ camera: localStorage.getItem('midio.cameraStudio.v1'), mp4: localStorage.getItem('midio.mp4Export.v1') })), before,
-      'opening the dedicated editor must not save address overrides');
-    await page.locator('#videoExportClose').click();
-    await openSettings();
+    assert.equal(await page.evaluate(() => window.__SMW.settings.settings.find(s => s.id === 'mp4Fps').value), 60);
+    assert.deepEqual(await page.evaluate(() => ({ camera: localStorage.getItem('midio.cameraStudio.v1'), mp4: localStorage.getItem('midio.mp4Export.v1') })), before);
     await page.locator('.settingsOverrides button').click();
     await page.locator('#graphicsTroubleshooting').evaluate(el => { el.open = true; });
     const distanceRow = page.locator('[data-diagnostic-setting="cameraStudioDistance"]');
@@ -236,7 +239,7 @@ async function exercise(browser, base, scenario) {
     await openSettings();
     assert.equal(await page.evaluate(() => window.__SMW.settings.settings.find(s => s.id === 'cameraStudioDistance').value), 1);
   });
-  await check('old camera and video preferences populate dedicated controls and reset all stays reset after reload', async () => {
+  await check('legacy camera and video preferences migrate and reset all stays reset after reload', async () => {
     await page.evaluate(() => {
       localStorage.setItem('midio.cameraStudio.v1', JSON.stringify({ enabled: true, preset: 'sweep', distance: 0.8, fovDeg: 25 }));
       localStorage.setItem('midio.mp4Export.v1', JSON.stringify({ resolutionId: '4k', fps: '60' }));
@@ -247,24 +250,19 @@ async function exercise(browser, base, scenario) {
     const cameraSetting = id => page.evaluate(key => window.__SMW.settings.settings.find(s => s.id === key).value, id);
     assert.equal(await cameraSetting('cameraStudioPreset'), 'sweep');
     assert.equal(await cameraSetting('cameraStudioDistance'), 0.8);
-    await page.locator('#setting-control-mp4Export').click();
-    assert.equal(await page.locator('#videoExportResolution').inputValue(), '2160p');
-    assert.equal(await page.locator('#videoExportFps').inputValue(), '60');
-    await page.locator('#videoExportResolution').selectOption('720p');
-    await page.locator('#videoExportFps').selectOption('30');
+    assert.equal(await cameraSetting('mp4Resolution'), '2160p');
+    assert.equal(await cameraSetting('mp4Fps'), 60);
+    await setSetting(page, 'mp4Resolution', '720p');
+    await setSetting(page, 'mp4Fps', 30);
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('midio.mp4Export.v1'))), { resolutionId: '720p', fps: 30 });
-    await page.locator('#videoExportClose').click();
-    await openSettings();
     await page.locator('#graphicsTroubleshooting').evaluate(el => { el.open = true; });
     await page.locator('#resetAllSettings').click();
     await page.locator('#resetAllSettings').click();
     assert.equal(await page.locator('#camera-studio-toggle').isChecked(), false);
     assert.equal(await cameraSetting('cameraStudioDistance'), 1);
     assert.equal(await cameraSetting('cameraStudioPreset'), 'rail');
-    await page.locator('#setting-control-mp4Export').click();
-    assert.equal(await page.locator('#videoExportResolution').inputValue(), '1080p');
-    assert.equal(await page.locator('#videoExportFps').inputValue(), '30');
-    await page.locator('#videoExportClose').click();
+    assert.equal(await cameraSetting('mp4Resolution'), '1080p');
+    assert.equal(await cameraSetting('mp4Fps'), 30);
     await page.reload();
     await openSettings();
     const values = await page.evaluate(() => Object.fromEntries(window.__SMW.settings.settings
@@ -279,7 +277,7 @@ async function exercise(browser, base, scenario) {
 
 async function exercisePlayback(page, base, check) {
   await page.goto(base + '/?rangeRenderer=legacy');
-  await page.locator('#demoBtn').click();
+  await loadPlaybackFixture(page);
   await page.locator('#hud:not(.hidden)').waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => window.__SMW?.audioEngine && window.__SMW.audioEngine.nowMs > 1500, null, { timeout: 120_000 });
   await page.evaluate(() => { window.__settingsAudio = window.__SMW.audioEngine; window.__settingsSeed = window.__SMW.songSeed; });
@@ -292,16 +290,16 @@ async function exercisePlayback(page, base, check) {
   });
   await check('live: frame rate and pixel detail apply without restarting the song', async () => {
     const before = await page.evaluate(() => window.__SMW.audioEngine.nowMs);
-    await page.evaluate(() => window.__SMW.settings.set('fpsCap', 30));
+    await setSetting(page, 'fpsCap', 30);
     await page.waitForFunction(() => window.__SMW.fpsCap === 30);
     await page.locator('#display-pixelGrid').selectOption('medium');
-    await page.waitForFunction(() => window.__SMW.presentationDiagnostics?.grid?.width === 480 || window.__SMW.presentationDiagnostics?.native?.width === 480 || true);
+    await page.waitForFunction(() => window.__SMW.presentationDiagnostics?.effectiveGrid?.width === 480);
     const state = await page.evaluate(() => ({ same: window.__SMW.audioEngine === window.__settingsAudio, seed: window.__SMW.songSeed === window.__settingsSeed, now: window.__SMW.audioEngine.nowMs }));
     assert.ok(state.same && state.seed, JSON.stringify(state));
     assert.ok(state.now >= before, `audio clock moved backwards: ${before} -> ${state.now}`);
   });
   await check('renderer change waits for Apply now, then keeps the audio, seed and position', async () => {
-    await page.evaluate(() => window.__SMW.settings.set('renderer', 'canvas'));
+    await setSetting(page, 'renderer', 'canvas');
     await page.locator('.settingsPending').waitFor({ state: 'visible' });
     assert.match(await page.locator('.settingsPending').innerText(), /WebGL post-effects overlay/);
     const before = await page.evaluate(() => window.__SMW.audioEngine.nowMs);
@@ -363,7 +361,7 @@ async function exerciseV2Restart(base) {
       const ext = gl?.getExtension('WEBGL_debug_renderer_info');
       return gl ? gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : 'no WebGL2';
     });
-    await page.locator('#demoBtn').click();
+    await loadPlaybackFixture(page);
     await page.waitForFunction(() => window.__SMW?.audioEngine?.nowMs > 1000 && window.__SMW.rangeState?.runtime === 'ready' && window.__SMW.rangeState?.active,
       null, { timeout: 300_000 });
     await page.waitForTimeout(3000);
@@ -382,7 +380,7 @@ async function exerciseV2Restart(base) {
     };
     const warningsBefore = warnings.length;
     await openSettings();
-    await page.evaluate(() => window.__SMW.settings.set('canopySummary', false));
+    await setSetting(page, 'canopySummary', false);
     await page.locator('.settingsPending button', { hasText: 'Apply now' }).waitFor();
     await check('a 3D renderer setting waits for Apply now during playback', async () => {
       assert.match(await page.locator('.settingsPending').innerText(), /Distant canopy summary/);
@@ -435,7 +433,7 @@ async function exerciseV2Restart(base) {
     });
     await check('repeated restarts leave no WebGL context warnings', async () => {
       for (const on of [true, false, true]) {
-        await page.evaluate(v => window.__SMW.settings.set('canopySummary', v), on);
+        await setSetting(page, 'canopySummary', on);
         await page.locator('.settingsPending button', { hasText: 'Apply now' }).click();
         await page.waitForFunction(() => window.__SMW.rangeState?.runtime === 'ready' && window.__SMW.rangeState?.active, null, { timeout: 300_000 });
       }
@@ -449,21 +447,16 @@ async function exerciseV2Restart(base) {
       await page.locator('#camera-studio-distance').press('Tab');
       assert.equal(await page.evaluate(() => window.__SMW.sim.cameraStudioSettings.distance), 0.65);
       await openSettings();
-      await page.locator('#setting-control-mp4Export').click();
-      await page.locator('#videoExportResolution').selectOption('720p');
-      await page.locator('#videoExportFps').selectOption('60');
-      await page.locator('#videoExportClose').click();
-      await openSettings();
+      await setSetting(page, 'mp4Resolution', '720p');
+      await setSetting(page, 'mp4Fps', 60);
       await page.locator('#graphicsTroubleshooting').evaluate(el => { el.open = true; });
       await page.locator('#resetAllSettings').click();
       await page.locator('#resetAllSettings').click();
       await page.waitForFunction(() => window.__SMW.sim.cameraStudioSettings.enabled === false);
       assert.equal(await page.evaluate(() => window.__SMW.sim.cameraStudioSettings.distance), 1);
       assert.equal(await page.locator('#camera-studio-panel').isVisible(), false);
-      await page.locator('#setting-control-mp4Export').click();
-      assert.equal(await page.locator('#videoExportResolution').inputValue(), '1080p');
-      assert.equal(await page.locator('#videoExportFps').inputValue(), '30');
-      await page.locator('#videoExportClose').click();
+      assert.equal(await page.evaluate(() => window.__SMW.settings.settings.find(s => s.id === 'mp4Resolution').value), '1080p');
+      assert.equal(await page.evaluate(() => window.__SMW.settings.settings.find(s => s.id === 'mp4Fps').value), 30);
     });
     await page.screenshot({ path: path.join(out, 'v2-after-restart.png') });
   } finally {

@@ -9,11 +9,6 @@
       "count": 1
     }
   },
-  "src/core/DemoSong.js": {
-    "no-unused-vars": {
-      "count": 1
-    }
-  },
   "src/lyrics/LyricGrounding.js": {
     "no-useless-assignment": {
       "count": 1
@@ -37,11 +32,6 @@
   "src/sim/SyncMonitor.js": {
     "no-unused-vars": {
       "count": 1
-    }
-  },
-  "src/ui/TitleBackdrop.js": {
-    "no-unused-vars": {
-      "count": 4
     }
   },
   "src/utils/color.js": {

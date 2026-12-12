@@ -414,10 +414,22 @@ export function buildRangeFrame({
   // must regain the ordinary camera, relief and weather on that very frame.
   const signatureActive = visibleViews.length > 0 && visibleViews.every(v => v.signaturePerformance === 'dual-summits');
   const songprintStage = visibleViews.some(v => v.songprintComposition || v.songprintLandmarks?.length);
-  const score = landscapeScoreFor(mgr).at(timeMs, { preview: !!mgr.terrainPreview, signature: signatureActive, songprintStage });
+  const landscape = landscapeScoreFor(mgr);
+  const catalog = visibleViews.length > 0 && !signatureActive && !songprintStage && visibleViews.every(v => !v.songRange && !v.glacier && !v.tour);
+  const score = landscape.at(timeMs, { preview: !!mgr.terrainPreview, signature: signatureActive, songprintStage, catalog });
   // Scenic framing opens on major musical arrivals without driving the
   // stage's independent impact/dip/tilt controls.
   const performance = { ...score, lens: score.revealLens || NEUTRAL_LENS };
+  // A late measured watershed already enters through the geographic
+  // transition between the two scenes. Put the incoming camera at the
+  // heard station even while the outgoing scene finishes its phrase.
+  // Blending from its unrelated static rail a second time can fly tens
+  // of kilometres across the mountains in the first twelve seconds.
+  const measured = visibleViews.find(v => v.songprintComposition && v.songRange?.plan?.inland?.song?.measured);
+  if (measured && !mgr.terrainPreview) {
+    const travelMs = mgr.durationMs > 0 ? mgr.durationMs : measured.songRange.plan.inland.song.durationMs;
+    performance.songprintOrbit = { gain: 1, timeMs, travelMs, progress01: Math.min(1, Math.max(0, timeMs / travelMs)) };
+  }
   if (performance.songprintOrbit) {
     const cue = terrainLyricCue(mgr, timeMs);
     if (cue) performance.songprintOrbit = { ...performance.songprintOrbit, ...cue };
@@ -538,7 +550,7 @@ export function buildRangeFrame({
     // A composed stage's slots, each on its own climb (null otherwise).
     slotRise01: performance.slotRise01 ?? null,
     // How much of the Forest Service map under the land shows (quiet passages).
-    cloudSea01: cloudSeaAt(mgr, timeMs),
+    cloudSea01: cloudSeaAt(mgr, timeMs, signatureWeather, landscape.cloudSeaAt?.(timeMs)),
     storm: signatureWeather,
     performance,
     cameraEffects: lens,

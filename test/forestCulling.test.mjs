@@ -42,6 +42,9 @@ function uniforms(r) {
     uDeformAmp: { value: v.amp }, uDeformKick: { value: v.kick }, uDeformStructural: { value: v.structural },
     uDeformMelodic: { value: v.melodic }, uDeformGesture: { value: v.gesture }, uLandDance: { value: v.dance },
     uGlacierEnabled: { value: 0 }, uTime: { value: r() * 600 },
+    // Derive from the same song sample to preserve the established seed
+    // corpus, including still frames and localized high-pressure gusts.
+    uValleyLight: { value: { x: v.amp * 20, y: v.kick * 30, z: .002, w: v.dance.y } },
     uWind: { value: r() < .2 ? { x: 1, y: 0 } : { x: r() * 3, y: r() * .06 } },
   };
 }
@@ -68,7 +71,10 @@ function windAt(tree, y01, u, e, r) {
   const lx = Math.cos(a) * gust * GUST_LEAN + WIND_DIR[0] * wind.y;
   const lz = Math.sin(a) * gust * GUST_LEAN + WIND_DIR[1] * wind.y;
   const k = tree.h * y01 * y01;
-  return [(sway[0] + lx) * k, (sway[1] + lz) * k];
+  const valley = u.uValleyLight?.value ?? { x: 0, y: 0, z: 0, w: 0 };
+  const dx = (tree.x - valley.x) * (.45 * valley.z), dz = (tree.z - valley.y) * (.45 * valley.z);
+  const strength = .068 * Math.max(0, 1 - dx * dx - dz * dz) * valley.w;
+  return [(sway[0] + lx + dx * strength) * k, (sway[1] + lz + dz * strength) * k];
 }
 
 // MESH_VERT's world position for vertex k of `geo` on `tree`.
@@ -195,6 +201,18 @@ function cellOf(cells, tree) {
   return -1;
 }
 
+test('culling reserves the peak radial valley gust and fails open on an invalid power', () => {
+  const u = still(), base = forestLean(u);
+  u.uValleyLight = { value: { x: 0, y: 0, z: 1, w: 1 } };
+  const r = 1 / Math.sqrt(3);
+  const reach = .068 * r * (1 - r * r);
+  assert.ok(Math.abs(forestLean(u) - base - reach) < 1e-12);
+  u.uValleyLight.value.w = 0;
+  assert.equal(forestLean(u), base);
+  u.uValleyLight.value.w = NaN;
+  assert.equal(forestBounds(u), null);
+});
+
 test('the tree shader still places vertices the way the bound reads it', () => {
   const f = createForest(THREE, { mesh: new Float32Array([0, 0, 0, 10, 4, 1, .5, 2]), billboard: new Float32Array(), stride: 8, count: 1 }, {});
   const vert = f.byBand.near.find(m => m.material.vertexShader.includes('aBranch')).material.vertexShader;
@@ -231,6 +249,11 @@ test('the tree shader still places vertices the way the bound reads it', () => {
       vec2 lean = normalize(vec2(viewMatrix[0][0], viewMatrix[2][0]) + 1e-5) * gust.x * ${GUST_LEAN.toFixed(3)};
       // Downwind along the fixed world wind the clouds drift on, not camera right.
       lean += vec2(${WIND_DIR[0].toFixed(6)}, ${WIND_DIR[1].toFixed(6)}) * uWind.y;
+      // A soft local gust rolls out ahead of the low notes in the valley.
+      // Measure at the root, so the mesh, billboard and depth passes agree.
+      vec2 delta = (iPos.xz - uValleyLight.xy) * (.45 * uValleyLight.z);
+      float pressure = max(0., 1. - dot(delta, delta));
+      lean += delta * (.068 * pressure * uValleyLight.w);
       return (sway + lean) * iSize.x * y01 * y01;
     }`,
     `vec3 root = rootOf();
@@ -498,8 +521,11 @@ test('the affine rise bounds every tree for signed bases, independently of horiz
 test('the bound needs each of its terms', () => {
   // Shrink one term at a time: some vertex must land outside.
   const escapes = (mutate, { risen = false } = {}) => {
-    for (let seed = 1; seed <= 36; seed++) {
+    // A distant valley still reserves room for its gust in every batch.
+    // Also exercise dry phrases, where the ordinary wind bound is tight.
+    for (const gust of [true, false]) for (let seed = 1; seed <= 36; seed++) {
       const r = rng(seed), e = edgy(r), u = uniforms(r);
+      if (!gust) u.uValleyLight.value.w = 0;
       const asset = ASSETS[seed % ASSETS.length];
       const list = trees(r, 6, seed % 3 ? 2000 : 300);
       if (risen) rise(u, list, r);

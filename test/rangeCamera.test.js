@@ -12,6 +12,15 @@ const DUR = 180000;
 const POSE = { eyeM: [0, 1500, 20000], targetM: [0, 2500, 0], fovYDeg: 35 };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+test('the catalog opening travels forward and laterally while terrain loads', () => {
+  const at = timeMs => applyCameraMoves(POSE, rangeCameraMoveAt({ timeMs, sections: SECTIONS, durationMs: DUR, seed: 7, catalog: true }), null);
+  const start = at(0), middle = at(6000), end = at(12000);
+  assert.ok(start.eyeM[2] > middle.eyeM[2] && middle.eyeM[2] > end.eyeM[2]);
+  assert.ok(Math.abs(middle.eyeM[0] - start.eyeM[0]) > 150);
+  assert.equal(start.fovYDeg, end.fovYDeg);
+  assert.deepEqual(at(6000), middle);
+});
+
 test('moves open risen, end on the wide risen finale, and stay inside their limits', () => {
   const keys = cameraMoveKeys(SECTIONS, DUR, 7);
   assert.deepEqual(keys[0], { fromMs: 0, tMs: 0, ...OPENING_MOVE });

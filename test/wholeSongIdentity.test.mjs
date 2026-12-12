@@ -148,3 +148,16 @@ test('phrase evidence survives a cached full analysis independently of the legac
   packed.songprint.phraseFamilies.families[0].occurrences[1].timeMs = -1;
   assert.deepEqual(unpackBundle(packed).songprint, print, 'invalid optional phrase data leaves the other evidence usable');
 });
+
+test('acoustic identity separates identical timing and upgrades cached timing seeds', () => {
+  const data = analyse();
+  const timing = buildSongIdentity(data);
+  const first = buildSongIdentity({ ...data, recordingKey: 'fp2_1a' });
+  const second = buildSongIdentity({ ...data, recordingKey: 'fp2_1b' });
+  assert.notEqual(first.seed, second.seed);
+  assert.notEqual(first.seed, timing.seed);
+  const replay = buildSongIdentity({ ...data, songIdentity: timing, recordingKey: 'fp2_1a' });
+  assert.equal(replay.seed, first.seed);
+  assert.equal(replay.songProfile, timing.songProfile);
+  assert.equal(buildSongIdentity({ ...data, recordingKey: null }).seed, timing.seed);
+});

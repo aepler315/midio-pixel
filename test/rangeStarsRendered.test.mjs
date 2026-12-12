@@ -118,5 +118,42 @@ test('narrative stars survive real Canvas transforms, both native grids and Pale
       assert.equal(row.turned, true, 'turning changes the rasterized sky');
       assert.equal(row.returned, true, 'returning sees the identical persistent sky');
     }
+    // Also exercise the active projected renderer, including its dither
+    // texture, real cloud caches and the change from Classic to Detailed.
+    const projected = await page.evaluate(async () => {
+      const { RangeSkyRenderer } = await import('/src/world/alpine/RangeSkyRenderer.js');
+      const { GraphicsResidency } = await import('/src/render/GraphicsResidency.js');
+      const { tourSkyDirection } = await import('/src/world/alpine/RangeSkyComposition.js');
+      const residency = new GraphicsResidency({ budgetBytes: 4 * 1024 ** 2 });
+      const sky = new RangeSkyRenderer({ residency });
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const frame = { seed: 315, sourceWidth: 1280, sourceHeight: 720, night: 1, cinematicPixel: true,
+        colors: { top: '#10172f', mid: '#2b335e', horizon: '#675c7a' },
+        moon: { xFrac: .3, yFrac: .17, altitude01: .4, radiusFrac: .018, illumination: .25 } };
+      const render = (width, angle, timeSec) => {
+        canvas.width = width; canvas.height = width * 9 / 16;
+        ctx.setTransform(width / 1280, 0, 0, width / 1280, 0, 0);
+        const eyeM = [timeSec * 80, 2200, timeSec * -32];
+        const targetM = tourSkyDirection(angle, 5).map((v, j) => eyeM[j] + 20000 * v);
+        sky.draw(ctx, { ...frame, timeSec, camera: { tourPose: { eyeM, targetM, fovYDeg: 40, aspect: 16 / 9 } } });
+        return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const first = render(320, 0, 0), detailed = render(640, 0, 0);
+      const turned = render(320, 140, 27);
+      const replay = render(320, 0, 0);
+      const opaque = image => image.every((v, i) => i % 4 !== 3 || v === 255);
+      const entries = sky.cloudCache.size, bytes = residency.usedBytes;
+      sky.dispose();
+      residency.releaseOwner('range-cloud-pixels');
+      return { opaque: opaque(first) && opaque(detailed), entries, bytes, released: residency.usedBytes,
+        changed: first.some((v, i) => v !== turned[i]), exact: first.every((v, i) => v === replay[i]) };
+    });
+    assert.equal(projected.opaque, true, 'the dither strip fills both native targets');
+    assert.equal(projected.changed, true, 'changing the lens heading changes the sky');
+    assert.equal(projected.exact, true, 'returning after a different heading and grid gives the same raster');
+    assert.ok(projected.entries > 0 && projected.entries <= 48);
+    assert.ok(projected.bytes < 2 * 1024 ** 2, 'cloud variants and density copies remain bounded');
+    assert.equal(projected.released, 0);
   } finally { await browser.close(); await server.close(); }
 });

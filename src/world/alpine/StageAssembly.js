@@ -23,6 +23,7 @@
 import { TERRAIN_SCHEMA, TERRAIN_VERSION, STRIDES, WATER_FLOW, INLAND_RIVER_FLOW, INLAND_MAX_DRY_FLOW, INLAND_SURFACE_STRIDE,
   validateTerrainManifest } from './TerrainPackage.js';
 import { TILE_CELLS, LOD_BUDGETS, VISIBILITY, FRAMINGS, SHORE_MAX_STRIDE, tileStrideError, encodeResiduals, splitPlanes, quantizationFor } from './TerrainTiles.js';
+import { buildInWorker } from './StageBuilder.js';
 import { decodeTerrain, tileMeshShape } from './TerrainMesh.js';
 import { cameraPoseAt, boxMayBeVisible, viewDepthToBox, focalPx, projectPoint, cameraRailErrors } from '../terrain/SceneTravel.js';
 import { stageFloorHeight, inStageLake, slotOrigin } from '../terrain/StageFloor.js';
@@ -584,22 +585,26 @@ const stageCache = new Map();
  *   sha256Hex    RangeAssets.sha256Hex
  * Resolves { manifest, data, bytes, identity, timings }.
  */
-export function loadSongRangeStage(view, { catalog, baseUrl, fetchImpl, signal = null, loadPackage, sha256Hex, reliefScale = undefined }) {
+export function loadSongRangeStage(view, { catalog, baseUrl, fetchImpl, signal = null, loadPackage, sha256Hex, reliefScale = undefined, inWorker = false }) {
   const hit = stageCache.get(view.id);
   if (hit) return hit;
   const promise = (async () => {
     const t0 = globalThis.performance?.now?.() ?? Date.now();
-    const loaded = await Promise.all([...new Map(view.songRange.pieces.map(p => [p.id, p])).values()].map((p) => loadPackage(new URL(p.manifestUrl, baseUrl).href,
-      { signal, fetchImpl, expectManifestSha256: p.manifestSha256 })));
-    const t1 = globalThis.performance?.now?.() ?? Date.now();
     const { plan } = view.songRange;
     // A song's range ends looming over the lake (stageReliefScale). A pilot
     // layout keeps its measured relief, to compare with its offline bake.
     // An inland region keeps its measured relief on its own ranges.
     const scale = reliefScale ?? reliefScaleFrom() ?? (plan.pilot || plan.inland ? 1 : 'frame');
+    if (plan.inland && !inWorker && !fetchImpl && typeof Worker === 'function') {
+      const built = await buildInWorker({ view, baseUrl: String(baseUrl), reliefScale: scale }, signal);
+      if (built) return built;
+    }
+    const loaded = await Promise.all([...new Map(view.songRange.pieces.map(p => [p.id, p])).values()].map((p) => loadPackage(new URL(p.manifestUrl, baseUrl).href,
+      { signal, fetchImpl, expectManifestSha256: p.manifestSha256 })));
+    const t1 = globalThis.performance?.now?.() ?? Date.now();
     const steps = loadedStageSteps(plan, loaded, { catalog, id: view.id, reliefScale: scale });
     // Inland regions are long builds: leave room for frames between slices.
-    const { manifest, decoded } = plan.inland ? await prepareInSlices(steps, { signal }) : finishPreparation(steps);
+    const { manifest, decoded } = plan.inland && !inWorker ? await prepareInSlices(steps, { signal }) : finishPreparation(steps);
     const decodedSha256 = await sha256Hex(decoded);
     manifest.payload.decodedSha256 = decodedSha256;
     const data = decodeTerrain(manifest, decoded);

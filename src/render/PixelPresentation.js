@@ -103,7 +103,7 @@ export class PixelPresentation {
     if (JSON.stringify(presentation) === JSON.stringify(this.presentation)) return;
     this._deniedFrameGrids = new Set();
     this.presentation = { ...presentation };
-    if (!presentation.cinematicPixel) this.cinematic?.suspend();
+    if (!presentation.cinematicPixel || presentation.rangePipeline === 'native') this.cinematic?.suspend();
     this.grid = presentation.grid;
     this.generation++;
     this.diagnostics = { requestedLook: presentation.cinematicPixel ? 'cinematic' : 'pixel', effectiveLook: 'pixel',
@@ -311,7 +311,7 @@ export class PixelPresentation {
         const ctx = this.canvas.getContext('2d');
         if (!ctx) return this.failFrame('output-context');
         const composite = compositePixelFrame(ctx, source, this.canvas.width, this.canvas.height, p.scaling, background, null,
-          p.cinematicPixel ? (ctx, fit) => this.drawForeground(ctx, source, fit) : null, null, water, effects, crest, shore, terrain);
+          p.cinematicPixel && p.rangePipeline !== 'native' ? (ctx, fit) => this.drawForeground(ctx, source, fit) : null, null, water, effects, crest, shore, terrain);
         if (effects && !composite.effects) return this.failFrame('effects-layer-failed');
         const { fit, hybridSky } = composite;
         this.diagnostics.hybridSky = hybridSky;

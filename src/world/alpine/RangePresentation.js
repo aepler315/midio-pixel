@@ -1206,7 +1206,11 @@ export class RangePresentation {
     const displayScale = this.directTerrainMode
       ? Math.max(1, vp.backingWidth / native.backingWidth, vp.backingHeight / native.backingHeight)
       : this.waterOutputSize && grid ? Math.min(4, this.waterOutputSize.width / grid.width, this.waterOutputSize.height / grid.height) : 1;
-    const requested = this.freePixelMotion ? coverageScale(native, displayScale, quality, this.budget) : 1;
+    // Measure subpixel silhouette coverage on desktop, resolve it into the
+    // native cells, and leave the water on the same target. Mobile never
+    // pays for this optional raster. The residency guard below still applies.
+    const coverage = this.nativeGrid && !travel ? 1.5 : displayScale;
+    const requested = this.freePixelMotion ? coverageScale(native, coverage, quality, this.budget) : 1;
     const key = `${this.generation}/${this.scene.contextEpoch}/${native.backingWidth}/${native.backingHeight}/${requested}`;
     let scale = this._deniedCoverage === key ? 1 : requested;
     if (scale > 1 && this.residency?.entries) {
@@ -1391,7 +1395,7 @@ export class RangePresentation {
       const manager = this.frameInputs?.sim?.biomes;
       // The output's sky layer for this frame when the presenter offers one
       // (drawn once, shared with the composite); otherwise the sky again.
-      const drawSky = !this.directTerrainMode && manager?.highResolutionSky && manager.rangeSkyLayer ? (target, width, height) => {
+      const drawSky = !this.nativeGrid && !this.directTerrainMode && manager?.highResolutionSky && manager.rangeSkyLayer ? (target, width, height) => {
         const layer = manager.outputSkyLayer?.stageImage(stage);
         if (layer) {
           target.imageSmoothingEnabled = true;

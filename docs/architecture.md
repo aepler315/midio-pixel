@@ -164,12 +164,20 @@ uses the vendored Three.js subset for WebGL terrain, forest, water, depth, probe
 and reflections. `StageAssembly` builds deliberate artworks from measured massif
 pieces; those arrangements do not preserve original inter-mountain coordinates.
 
-`PresentingRenderer`, `PixelPresentation`, `CinematicPixel` and crest composition
-combine native terrain grids and output-space layers. Cinematic is the only
-current effective Look; full-color smooth sky is deliberate. `RangeSkyRenderer`,
-`RangeStorm`, `RangeAtmosphere`, `ValleyMistEngine`, cloud shadows and biome effects
-share musical/scene state. Mist has valley receivers, activity and quality recovery;
-it is already implemented. Effects must preserve terrain readability.
+The player sets the native pipeline in main.js. PresentingRenderer and
+PixelPresentation composite all layers on a single grid. BiomeManager draws
+the projected sky directly on that grid before terrain and water. RangeScene
+can measure partial coverage at a finer resolution on desktop. Captures
+retain the grid and the final display scales it with nearest neighbours.
+RangeAtmosphere and ForestGL share ray integration over a terrain-relative
+mist field. TerrainMusicLight traces local crests and drainage for both materials.
+
+StageBuilder serializes inland work, transfers the decoded typed arrays and
+terminates the one-shot worker. StageAssembly keeps two stages. If a browser
+blocks that worker, cooperative generation still runs. A measured recording
+gets up to 20 seconds for assembly before the catalog fallback can start.
+Shader linking polls KHR_parallel_shader_compile where available. See the
+[wilderness guide](wilderness.md) for visual and performance checks.
 
 `PerfGovernor` is the single adaptive quality authority (levels 0–6);
 `RangeQuality` specifies its scene consumers. `GraphicsResidency` accounts for
@@ -188,6 +196,6 @@ Do not edit a generated asset independently of its manifest and checks.
 Existing tests cover these relationships extensively. New verification commands
 reuse `visual-evaluation-browser.mjs` for actual upload/analysis/rendering and
 `visual-evaluation-server.mjs` for immutable source serving. Experimental compiled
-terrain, direct-terrain and shading alternatives remain documented experiments.
+terrain and shading alternatives remain documented experiments.
 Do not mistake a historical spec, disconnected module or optional prototype for
 the active application. `ridgeview/` is a separate viewer with its own tests.

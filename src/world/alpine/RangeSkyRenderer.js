@@ -20,6 +20,9 @@ const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
 const fract = x => x - Math.floor(x);
 /** Flash-lit storm sprites kept beside the deck tints (LRU). */
 const FLASH_TINT_POOL = 8;
+// One native sprite for clear, storm and reflected banks. The twelve-depth
+// optical integration runs only on a cache miss, at 1/16 the former area.
+export const CLOUD_WIDTH = 48, CLOUD_HEIGHT = 32;
 /** Degrees the tour sun's compass arc spans from rise to set: the sweep
  *  of RangeSkyComposition's SUN_ARC (pinned by rangeSkyTwilight.test.js). */
 const SUN_ARC_SWEEP_DEG = 150;
@@ -46,11 +49,10 @@ const hash = (x, y, seed) => {
   h = Math.imul(h ^ h >>> 13, 1274126177);
   return ((h ^ h >>> 16) >>> 0) / 4294967296;
 };
-function noise(x, y, seed) {
-  const ix = Math.floor(x), iy = Math.floor(y), a = smooth(x - ix), b = smooth(y - iy);
-  const top = hash(ix, iy, seed) * (1 - a) + hash(ix + 1, iy, seed) * a;
-  const bottom = hash(ix, iy + 1, seed) * (1 - a) + hash(ix + 1, iy + 1, seed) * a;
-  return top * (1 - b) + bottom * b;
+// Periodic azimuth noise joins the curtain over north, even after a seek.
+function ringNoise(turn, count, seed) {
+  const x = fract(turn) * count, i = Math.floor(x), a = smooth(x - i);
+  return hash(i, 0, seed) * (1 - a) + hash((i + 1) % count, 0, seed) * a;
 }
 
 /** Sky content shares the resolved terrain camera, lens and pointer crop.
@@ -63,19 +65,20 @@ export function skyProjector(camera) {
     basis: cameraBasis(c.pose), tan: Math.tan(c.pose.fovYDeg * Math.PI / 360),
   } }));
   const mix = camera?.skyCamera?.mix || 0;
-  const one = (entry, direction) => ({
-    ...projectSkyDirection(entry.pose, direction, entry.aspect, entry.projection),
-    inFront: direction.reduce((sum, v, i) => sum + v * entry.projection.basis.forward[i], 0) > 0,
-  });
-  const project = direction => {
-    const a = one(prepared[0], direction);
+  const second = {};
+  const one = (entry, direction, out) => projectSkyDirection(entry.pose, direction, entry.aspect, entry.projection, out);
+  const project = (direction, out = {}) => {
+    const a = one(prepared[0], direction, out);
     if (prepared.length < 2 || !mix) return a;
-    const b = one(prepared[1], direction);
+    const b = one(prepared[1], direction, second);
     // Never interpolate through the sentinel for a point behind one view.
-    if (!a.inFront || !b.inFront) return mix < .5 ? a : b;
+    if (!a.inFront || !b.inFront) return mix < .5 ? a : Object.assign(a, b);
     const xFrac = a.xFrac + (b.xFrac - a.xFrac) * mix;
     const yFrac = a.yFrac + (b.yFrac - a.yFrac) * mix;
-    return { xFrac, yFrac, inFront: true, visible: xFrac > -.1 && xFrac < 1.1 && yFrac > -.1 && yFrac < 1.1 };
+    a.xFrac = xFrac;
+    a.yFrac = yFrac;
+    a.visible = xFrac > -.1 && xFrac < 1.1 && yFrac > -.1 && yFrac < 1.1;
+    return a;
   };
   const focal = c => 1 / (2 * c.projection.tan * (1 - (c.pose.viewOffset?.fx || 0)));
   project.focal = focal(prepared[0]) * (1 - mix) + focal(prepared[1] || prepared[0]) * mix;
@@ -87,17 +90,27 @@ export function skyProjector(camera) {
  * Bright objects are uncommon; no positions are integrated frame to frame. */
 export function createSkyCatalogue(seed, count = 4000) {
   return Array.from({ length: count }, (_, i) => {
+    // Eight small constellations share glint families. Their irregular arcs
+    // are stars in the same sky, without screen lines or fixed overlays.
+    if (i < 48) {
+      const group = Math.floor(i / 6), step = i % 6;
+      const az = group * 45 + hash(group, 21, seed) * 32 + step * 1.4;
+      const alt = 5 + hash(group, 22, seed) * 15 + (hash(i, 23, seed) - .5) * 3
+        + Math.sin(step * .86 + hash(group, 24, seed) * TAU) * 1.6;
+      return { direction: tourSkyDirection(az, alt), brightness: .48 + .46 * hash(i, 25, seed),
+        phase: hash(i, 26, seed) * TAU, color: 1 + group % 3, glintFamily: group * 4 + 1 };
+    }
     const az = hash(i, 0, seed) * 360;
     const alt = i % 3 ? Math.asin(hash(i, 1, seed)) * 180 / Math.PI
       : 31 + 25 * Math.sin(az * Math.PI / 180 + .5) + (hash(i, 2, seed) - .5) * 15;
     const bright = hash(i, 3, seed) ** 5;
     return { direction: tourSkyDirection(az, alt), brightness: .12 + .88 * bright,
-      radius: .35 + .85 * bright, phase: hash(i, 4, seed) * TAU, color: Math.floor(hash(i, 5, seed) * 5),
+      phase: hash(i, 4, seed) * TAU, color: Math.floor(hash(i, 5, seed) * 5),
       glintFamily: Math.floor(hash(i, 11, seed) * 32) };
   });
 }
 
-const STAR_COLORS = ['190,210,255', '218,229,255', '245,244,231', '255,226,188', '217,231,255'];
+const STAR_COLORS = ['#bed2ff', '#dae5ff', '#f5f4e7', '#ffe2bc', '#d9e7ff'];
 
 // A fixed field of overlapping, faint stellar clouds along the same band as
 // the star catalogue. The dim central channel suggests obscuring dust without
@@ -132,15 +145,27 @@ export function cinematicCloudWeights(bank, frame, width, height) {
 
 function skyTint(hex, target, amount) {
   const match = /^#([a-f\d]{3}|[a-f\d]{6})$/i.exec(hex || '');
-  if (!match) return hex;
+  if (!match) return target;
   const raw = match[1].length === 3 ? [...match[1]].map(c => c + c).join('') : match[1];
   const value = parseInt(raw, 16);
-  return `rgb(${target.map((channel, i) => Math.round(((value >>> (16 - i * 8)) & 255) * (1 - amount) + channel * amount)).join(',')})`;
+  return target.map((channel, i) => Math.round(((value >>> (16 - i * 8)) & 255) * (1 - amount) + channel * amount));
 }
 
-/** Full-resolution sky experiment. Cached density/albedo images are small,
- * accounted CanvasBuffers; the destination belongs to the presenter.
- * This painter never reads terrain pixels or changes the terrain grid. */
+// The shared 60-step ramp stays the same across render grids. Use hard
+// paired stops if the graphics budget cannot admit the dither strip.
+const HIGH_STEPS = 36, LOW_STEPS = 24;
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function skyBands(gradient, from, to, start, end, steps) {
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const tone = `rgb(${from.map((v, j) => Math.round(v + (to[j] - v) * t)).join(',')})`;
+    gradient.addColorStop(start + (end - start) * Math.max(0, (i - .5) / steps), tone);
+    gradient.addColorStop(start + (end - start) * Math.min(1, (i + .5) / steps), tone);
+  }
+}
+
+/** Sky, cloud sprites and astronomical light share the native terrain grid.
+ * The destination belongs to the presenter. No terrain readback. */
 export class RangeSkyRenderer {
   constructor({ residency, makeCanvas } = {}) {
     this.buffers = new CanvasBuffers({ residency, makeCanvas, owner: 'range-sky-detail' });
@@ -178,11 +203,22 @@ export class RangeSkyRenderer {
       this.buffers.release(`cinematic-cloud-${oldest}`);
       if (this.flashCache.delete(oldest)) this.buffers.release(`storm-flash-cloud-${oldest}`);
     }
-    const canvas = this.buffers.ensure(`cloud-${index}`, 192, 128);
+    const canvas = this.buffers.ensure(`cloud-${index}`, CLOUD_WIDTH, CLOUD_HEIGHT);
     if (!canvas || this.painted.has(canvas)) return canvas;
     const ctx = canvas.getContext('2d'), image = ctx.createImageData(canvas.width, canvas.height);
     const seed = this.seed + index * 71;
     image.data.set(cachedCloudTexture(this.buffers.residency, seed, canvas.width, canvas.height));
+    // Work only on the destination's private copy. Preserve the thin edge,
+    // stepping the reflected light within the optically dense interior.
+    const pixels = image.data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] < 16) continue;
+      const shade = Math.round((pixels[i] - 105) / 15);
+      pixels[i] = 105 + 15 * shade;
+      pixels[i + 1] = 122 + 13.3 * shade;
+      pixels[i + 2] = 145 + 11 * shade;
+      pixels[i + 3] = Math.round(pixels[i + 3] / 17) * 17;
+    }
     ctx.putImageData(image, 0, 0);
     this.painted.add(canvas);
     return canvas;
@@ -202,7 +238,7 @@ export class RangeSkyRenderer {
   _cinematicCloud(index, density) {
     // The whole variant bundle is admitted together. A denied allocation
     // leaves this frame's established density available to the caller.
-    const images = this.buffers.ensure(`cinematic-cloud-${index}`, 192, 128, 3);
+    const images = this.buffers.ensure(`cinematic-cloud-${index}`, CLOUD_WIDTH, CLOUD_HEIGHT, 3);
     if (!images || this.painted.has(images[0])) return images;
     for (const [variant, image] of images.entries()) {
       const target = image.getContext('2d');
@@ -232,6 +268,47 @@ export class RangeSkyRenderer {
     target.globalCompositeOperation = 'source-over'; target.globalAlpha = 1;
     return canvas;
   }
+  // One four-pixel repeat, at most 8 KiB per strip. Sample at native row
+  // centres and dither only near a band edge. The mask is independent of
+  // camera height and playback time so a slow tilt never animates noise.
+  _skyWash(ctx, height, horizonY, frame, night, scale) {
+    const start = Math.min(-height * .15, horizonY - height * .77);
+    const end = Math.max(height * .2, horizonY + height * .16);
+    const warmth = frame.twilight?.amount01 > .01 ? frame.twilight.amount01 * (1 - clamp(frame.storm?.amount || 0)) : 0;
+    const top = skyTint(frame.colors.top, [11, 27, 53], frame.cinematicPixel ? .16 - .08 * night : 0);
+    const mid = skyTint(frame.colors.mid, [66, 106, 146], frame.cinematicPixel ? .07 * (1 - night) : 0);
+    const horizon = skyTint(frame.colors.horizon, [255, 174, 98], .32 * warmth);
+    if (warmth) {
+      const rose = [234, 111, 128];
+      for (let c = 0; c < 3; c++) mid[c] = Math.round(mid[c] + (rose[c] - mid[c]) * .28 * warmth);
+    }
+    // One fixed backing size avoids a resize as the lens breathes.
+    const strip = ctx.createPattern && this.buffers.ensure('sky-dither', 4, 512);
+    if (strip) {
+      const target = strip.getContext('2d');
+      const image = this.skyRamp ||= target.createImageData(4, 512);
+      const rows = Math.min(512, Math.max(1, Math.round(height * scale)));
+      for (let y = 0; y < rows; y++) {
+        const level = clamp(((y + .5) * height / rows - start) / (end - start)) * (HIGH_STEPS + LOW_STEPS);
+        const upper = level < HIGH_STEPS, a = upper ? top : mid, b = upper ? mid : horizon;
+        for (let x = 0; x < 4; x++) {
+          const rung = Math.round(level + (BAYER[(y & 3) * 4 + x] - 7.5) * .045);
+          const t = upper ? rung / HIGH_STEPS : (rung - HIGH_STEPS) / LOW_STEPS;
+          const i = (4 * y + x) * 4;
+          for (let c = 0; c < 3; c++) image.data[i + c] = a[c] + (b[c] - a[c]) * t;
+          image.data[i + 3] = 255;
+        }
+      }
+      target.putImageData(image, 0, 0, 0, 0, 4, rows);
+      const pattern = ctx.createPattern(strip, 'repeat-x');
+      pattern.setTransform({ a: 1 / scale, d: height / rows });
+      return pattern;
+    }
+    const gradient = ctx.createLinearGradient(0, start, 0, end);
+    skyBands(gradient, top, mid, 0, .6, HIGH_STEPS);
+    skyBands(gradient, mid, horizon, .6, 1, LOW_STEPS);
+    return gradient;
+  }
   draw(ctx, frame) {
     const project = skyProjector(frame.camera);
     if (!project) return false;
@@ -244,18 +321,14 @@ export class RangeSkyRenderer {
     const night = clamp(frame.night), time = frame.timeSec;
     const performance = sampleSkyPerformance(frame.effects, frame.qualityLevel ?? 0);
     ctx.save();
-    // Pixel terrain presentation leaves nearest-neighbor sampling enabled.
-    // Sky density/albedo textures belong to the smooth output layer.
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingEnabled = false;
     const horizontal = [project.forward[0], 0, project.forward[2]];
     const horizon = project(horizontal);
     const horizonY = clamp(horizon.yFrac, -.3, 1.8) * height;
-    const gradient = ctx.createLinearGradient(0, Math.min(-height * .4, horizonY - height), 0, Math.max(height * .2, horizonY + height * .25));
-    gradient.addColorStop(0, frame.cinematicPixel ? skyTint(frame.colors.top, [11, 27, 53], .16 - .08 * night) : frame.colors.top);
-    gradient.addColorStop(.65, frame.cinematicPixel ? skyTint(frame.colors.mid, [66, 106, 146], .07 * (1 - night)) : frame.colors.mid);
-    gradient.addColorStop(1, frame.colors.horizon);
-    ctx.fillStyle = gradient; ctx.fillRect(0, 0, width, height);
+    const matrix = ctx.getTransform?.();
+    const outputScale = matrix ? Math.hypot(matrix.a, matrix.b) || 1 : 1;
+    ctx.fillStyle = this._skyWash(ctx, height, horizonY, frame, night, outputScale);
+    ctx.fillRect(0, 0, width, height);
     // Dusk and dawn burn around the (possibly set) sun, under every layer.
     if (frame.twilight) this._twilightGlow(ctx, project, width, height, frame);
     // The moon is screened onto the sky with no backing disc, so the stars
@@ -264,16 +337,15 @@ export class RangeSkyRenderer {
     if (performance) this._musicAtmosphere(ctx, project, width, height, night, performance);
     // Reduced rungs keep the galactic landmark with fewer stellar clouds.
     this._milkyWay(ctx, project, width, height, night, frame.storm, this.celestial.disc, frame.qualityLevel ?? 0);
-    // Output pixels per sky unit: hairlines and the moon texture's resolution.
-    const matrix = ctx.getTransform?.();
-    const outputScale = matrix ? Math.hypot(matrix.a, matrix.b) || 1 : 1;
+    // A few stars linger in the coloured minutes around sunrise and sunset.
+    const heavens = Math.max(night, .43 * clamp(frame.twilight?.amount01 || 0));
     if (performance) {
-      this._stars(ctx, project, width, height, night, time, !!frame.cinematicPixel, this.celestial.disc, performance);
-      this._aurora(ctx, project, width, height, night, time, frame.authority, !!frame.cinematicPixel, performance);
+      this._stars(ctx, project, width, height, heavens, time, !!frame.cinematicPixel, this.celestial.disc, performance);
+      this._aurora(ctx, project, width, height, heavens, time, frame.authority, !!frame.cinematicPixel, performance);
       this._streaks(ctx, project, width, height, night, performance, outputScale);
     } else {
-      this._stars(ctx, project, width, height, night, time, !!frame.cinematicPixel);
-      this._aurora(ctx, project, width, height, night, time, frame.authority, !!frame.cinematicPixel);
+      this._stars(ctx, project, width, height, heavens, time, !!frame.cinematicPixel);
+      this._aurora(ctx, project, width, height, heavens, time, frame.authority, !!frame.cinematicPixel);
     }
     if (frame.lightning) LightningFX.prototype.draw.call(frame.lightning, ctx, { width, height }, frame.timeSec * 1000);
     this._bodies(ctx, frame, width, height, night, outputScale, performance);
@@ -289,7 +361,7 @@ export class RangeSkyRenderer {
     ctx.restore();
     return true;
   }
-  /** Twilight in the high-resolution sky (frame.twilight, BiomeManager's
+  /** Twilight in the projected sky (frame.twilight, BiomeManager's
    *  frozen copy of DayNight's twilightAt): a warm glow on the horizon
    *  around the sun's azimuth, also while it is still below the horizon,
    *  plus the antisolar Belt of Venus for headings that face away from it.
@@ -420,14 +492,18 @@ export class RangeSkyRenderer {
     // Stars behind the moon fade with its disc and vanish once it is whole.
     const occluded = !!moon?.visible, mx = occluded ? moon.x : 0, my = occluded ? moon.y : 0;
     const reach = occluded ? moon.r * moon.r * 1.0816 : 0, cover = occluded ? moon.cover : 0; // (1.04 R)^2
-    const matrix = ctx.getTransform?.();
-    const outputScale = matrix ? Math.hypot(matrix.a, matrix.b) || 1 : 1;
+    // Apply the scenic roll, crop and letterbox *before* rounding. A star
+    // never straddles two rows or changes size as the lens moves.
+    const m = ctx.setTransform && ctx.getTransform?.();
+    const scratch = {};
     ctx.save();
+    if (m) ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'lighter';
     for (const star of this.stars) {
-      const p = project(star.direction);
+      const p = project(star.direction, scratch);
       if (!p.visible) continue;
       const x = p.xFrac * width, y = p.yFrac * height;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
       let shown = strength;
       if (occluded) {
         const dx = x - mx, dy = y - my;
@@ -442,37 +518,35 @@ export class RangeSkyRenderer {
       const scintillation = 1 - .07 * air + .07 * air *
         (.65 * Math.sin(time * 1.3 + star.phase) + .35 * Math.sin(time * 2.17 + star.phase * 2));
       const glint = performance?.glints[star.glintFamily] || 0;
-      const radius = Math.max(.28 / outputScale, star.radius * height / 1000) * (1 + 1.8 * glint);
-      ctx.fillStyle = `rgba(${STAR_COLORS[star.color]},${shown * clamp(star.brightness * scintillation + glint * .9)})`;
-      ctx.beginPath(); ctx.arc(x, y, radius, 0, TAU); ctx.fill();
-      if (star.brightness > .7 || glint > .08) {
-        const halo = ctx.createRadialGradient(x, y, 0, x, y, radius * 5);
-        halo.addColorStop(0, `rgba(${STAR_COLORS[star.color]},${shown * (star.brightness * .15 + glint * .3)})`);
-        halo.addColorStop(1, `rgba(${STAR_COLORS[star.color]},0)`);
-        ctx.fillStyle = halo; ctx.fillRect(x - radius * 5, y - radius * 5, radius * 10, radius * 10);
-      }
-      if (glint > .35) {
-        const reach = radius * (2 + 3 * glint), thin = .5 / outputScale;
-        ctx.fillStyle = `rgba(${STAR_COLORS[star.color]},${shown * glint * .26})`;
-        ctx.fillRect(x - reach, y - thin / 2, reach * 2, thin);
-        ctx.fillRect(x - thin / 2, y - reach * .65, thin, reach * 1.3);
+      const px = Math.floor(m ? m.a * x + m.c * y + m.e : x);
+      const py = Math.floor(m ? m.b * x + m.d * y + m.f : y);
+      ctx.fillStyle = STAR_COLORS[star.color];
+      ctx.globalAlpha = shown * clamp(star.brightness * scintillation * .84 + glint * .64);
+      ctx.fillRect(px, py, 1, 1);
+      if (star.brightness > .91 || glint > .3) {
+        ctx.globalAlpha = shown * (.07 * star.brightness + .22 * glint);
+        ctx.fillRect(px - 1, py, 3, 1);
+        ctx.fillRect(px, py - 1, 1, 3);
       }
     }
     ctx.restore();
   }
   _aurora(ctx, project, width, height, night, time, authority = 1, cinematic = false, performance = null) {
     const open = performance?.open || 0, folding = performance?.fold || 0, travel = performance?.travel || 0;
-    const alpha = smooth((night - .18) / .7) * (.045 + .035 * clamp(authority)) * (cinematic ? .6 : 1)
-      * (1 + (performance?.radiance || 0) * 3.4);
+    const alpha = smooth((night - .18) / .7) * (.055 + .025 * clamp(authority)) * (cinematic ? .82 : 1)
+      * (1 + (performance?.radiance || 0) * 1.9);
     if (alpha < .005) return;
     ctx.save(); ctx.globalCompositeOperation = 'screen';
     for (let sheet = 0; sheet < 2; sheet++) {
+      const seed = (this.seed || 0) + sheet * 91;
+      const phase = hash(7, 23, seed) * TAU;
       const sample = az => {
-        const wave = Math.sin(az * .052 + sheet + time * .025) + .32 * Math.sin(az * .17 - time * .018)
-          + folding * Math.sin(az * .095 - time * .65 + sheet) * 1.7 + travel * Math.cos(az * .06 + sheet);
-        const base = 9 + sheet * 7 + wave * 3 + open * (1 + 2 * Math.sin(az * .035 + sheet));
-        const top = base + 12 + 7 * (.5 + .5 * Math.sin(az * .081 + time * .013))
-          + open * (9 + 7 * Math.sin(az * .045 + sheet + travel)) + (performance?.lift || 0) * 5;
+        const theta = az * TAU / 360;
+        const wave = Math.sin(theta * 3 + phase + time * .055) + .32 * Math.sin(theta * 10 - time * .028)
+          + folding * Math.sin(theta * 5 - time * .55 + phase) * .55 + travel * Math.cos(theta * 3 + sheet) * .36;
+        const base = 5 + sheet * 7 + wave * 2.5 + open * (1 + Math.sin(theta * 2 + phase));
+        const top = base + 14 + 6 * (.5 + .5 * Math.sin(theta * 5 + time * .03))
+          + open * (9 + 7 * Math.sin(theta * 3 + sheet + travel)) + (performance?.lift || 0) * 5;
         const a = project(tourSkyDirection(az, base)), b = project(tourSkyDirection(az, top));
         return { az, x: a.xFrac * width, y: a.yFrac * height, tx: b.xFrac * width, ty: b.yFrac * height,
           visible: a.inFront && b.inFront };
@@ -491,27 +565,23 @@ export class RangeSkyRenderer {
           const middle = sample((previous.az + current.az) / 2);
           paint(previous, middle, depth + 1); paint(middle, current, depth + 1);
         } else {
-          const az = (previous.az + current.az) / 2;
-          const middle = sample(az), seed = (this.seed || 0) + sheet * 91;
-          const fold = .3 + .7 * noise(az * .14 + time * .015 + travel * .5, sheet * 13, seed + 51);
-          const ray = smooth((noise(az * 1.35 + time * .012, sheet * 7 + 4, seed + 81) - .2) / .6);
-          const emission = alpha * fold * (.12 + .88 * ray * ray);
-          const gradient = ctx.createLinearGradient(middle.x, middle.y, middle.tx, middle.ty);
-          // Emission grows inside the ray and dissipates at BOTH ends. A
-          // nonzero first stop made the old filled sheet a hard blue ribbon.
-          gradient.addColorStop(0, 'rgba(108,246,181,0)');
-          gradient.addColorStop(.14, `rgba(108,246,181,${emission * .6})`);
-          gradient.addColorStop(.32, `rgba(65,211,176,${emission})`);
-          gradient.addColorStop(.7, `rgba(115,125,216,${emission * .12})`);
-          gradient.addColorStop(1, 'rgba(158,104,202,0)');
-          ctx.strokeStyle = gradient; ctx.lineCap = 'round';
-          const width = Math.max(.5, Math.min(6, spacing * .7)) * (.6 + .4 * ray);
-          // Soft surrounding emission and a narrower ray share world-space
-          // endpoints. No filled panels, blur filters or frame-sized buffers.
-          for (const [rayWidth, gain] of [[Math.min(14, width * 2.3), .25], [width, .85]]) {
-            ctx.lineWidth = rayWidth; ctx.globalAlpha = gain;
-            ctx.beginPath(); ctx.moveTo(middle.x, middle.y); ctx.lineTo(middle.tx, middle.ty); ctx.stroke();
-          }
+          const turn = (previous.az + current.az) / 720;
+          const fold = .46 + .54 * ringNoise(turn + time * .0003 + travel * .003, 50, seed + 51);
+          const ray = smooth((ringNoise(turn + time * .00015, 486, seed + 81) - .2) / .6);
+          const emission = alpha * fold * (.25 + .75 * ray);
+          const x = (previous.x + current.x) * .5, y = (previous.y + current.y) * .5;
+          const tx = (previous.tx + current.tx) * .5, ty = (previous.ty + current.ty) * .5;
+          const gradient = ctx.createLinearGradient(x, y, tx, ty);
+          // Green hem and violet crown of the earlier SpaceRidge curtains.
+          // One overlapping column per ray, feathered at both ends.
+          gradient.addColorStop(0, 'rgba(89,255,180,0)');
+          gradient.addColorStop(.12, `rgba(89,255,180,${emission})`);
+          gradient.addColorStop(.3, `rgba(102,221,208,${emission * .52})`);
+          gradient.addColorStop(.68, `rgba(168,107,255,${emission * .29})`);
+          gradient.addColorStop(1, 'rgba(168,107,255,0)');
+          ctx.strokeStyle = gradient; ctx.lineCap = 'butt';
+          ctx.lineWidth = Math.max(1, Math.min(13, spacing * 1.12));
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
         }
       };
       let previous = sample(0);
@@ -535,7 +605,7 @@ export class RangeSkyRenderer {
     }
     const daylight = 1 - smooth((night - .15) / .7);
     for (const sweep of performance.sweeps) {
-      const emission = sweep.strength * (.12 + .3 * daylight) * performance.detail;
+      const emission = sweep.strength * (.07 + .12 * daylight) * performance.detail;
       const color = sweep.kind === 'snare' ? '218,239,255' : '255,208,139';
       for (let echo = 0; echo < 6; echo++) {
         const az = sweep.phase * 360 + echo * 60 + sweep.age * 24;
@@ -584,7 +654,7 @@ export class RangeSkyRenderer {
       let image = this._cloud(index);
       if (!image) continue;
       if (cinematic) {
-        const mix = this.buffers.ensure('cinematic-cloud-mix', 192, 128);
+        const mix = this.buffers.ensure('cinematic-cloud-mix', CLOUD_WIDTH, CLOUD_HEIGHT);
         const variants = mix && this._cinematicCloud(index, image);
         if (variants) image = this._mixCinematicCloud(variants, cinematicCloudWeights(bank, cinematic, width, height), mix);
       }
@@ -605,7 +675,7 @@ export class RangeSkyRenderer {
       this.flashCache.delete(oldest);
       this.buffers.release(`storm-flash-cloud-${oldest}`);
     }
-    return this.buffers.ensure(`storm-flash-cloud-${index}`, 192, 128);
+    return this.buffers.ensure(`storm-flash-cloud-${index}`, CLOUD_WIDTH, CLOUD_HEIGHT);
   }
   _stormClouds(ctx, banks, { dark, lit, directGain = 1, variant = 'deck' }) {
     const images = new Map(), flash = variant === 'flash';
@@ -622,7 +692,7 @@ export class RangeSkyRenderer {
       let image = images.get(index);
       if (!image) {
         const density = this._cloud(index);
-        image = density && (flash ? this._flashTint(index) : this.buffers.ensure(`storm-cloud-${index}`, 192, 128));
+        image = density && (flash ? this._flashTint(index) : this.buffers.ensure(`storm-cloud-${index}`, CLOUD_WIDTH, CLOUD_HEIGHT));
         if (!density || !image) continue;
         // Density and tint determine these pixels exactly. Bank motion and
         // opacity affect only the destination draw below, so stable weather
@@ -660,6 +730,7 @@ export class RangeSkyRenderer {
   dispose() {
     this.buffers.dispose(); this.stars = []; this.galacticClouds = []; this.seed = null;
     this.painted = new WeakSet(); this.stormTints = new WeakMap(); this.cloudCache.clear(); this.flashCache.clear();
+    this.skyRamp = null;
     this.celestial.dispose();
   }
 }

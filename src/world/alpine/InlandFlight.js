@@ -6,11 +6,12 @@
 // returning summits. The song's transitions fix the arrival at each stage
 // boundary and its smoothed energy paces the travel between them. The lens
 // stays fixed: the camera moves, it does not zoom.
-import { pathPoseAt, samplePath } from '../terrain/ShotPath.js';
+import { pathPoseAt, samplePath, samplePathSteps } from '../terrain/ShotPath.js';
 import { scenePoseAt } from '../terrain/SceneTravel.js';
 import { clamp, clamp01, lerp, smoothstep } from '../../utils/math.js';
 import { DEFORM_PAD_M } from './RangeCamera.js';
 import { makeTerrainMeshHeightSampler, terrainHeightAt } from './TerrainMesh.js';
+import { finishPreparation, prepareInSlices } from './PreparationSteps.js';
 
 // Low runs: eye height above the river bed, and the least clearance over
 // any ground the eye passes (tree crowns included).
@@ -310,15 +311,17 @@ function planStages(data, region, pair, stations, bounds) {
 
 /** Per-sample clearance and a smooth altitude envelope. Low stretches keep
  *  close to their planned height; anything under the clearance lifts. */
-function clearPath(path, data, bounds, heightRange, radiusM = 55, relocated = false) {
+function* clearPath(path, data, bounds, heightRange, radiusM = 55, relocated = false) {
   const n = path.s.length;
   const minimum = new Float64Array(n), envelope = new Float64Array(n);
   const [h0, h1] = heightRange;
   const pad = g => DEFORM_PAD_M * (h1 > h0 ? clamp01((g - h0) / (h1 - h0)) ** 2 : 1);
+  const inset = { min: [bounds.min[0] - BOUNDS_MARGIN_M * .6, 0, bounds.min[2] - BOUNDS_MARGIN_M * .6],
+    max: [bounds.max[0] + BOUNDS_MARGIN_M * .6, 0, bounds.max[2] + BOUNDS_MARGIN_M * .6] };
   for (let i = 0; i < n; i++) {
+    if ((i & 63) === 63) yield;
     const x = path.eye[i * 3], z = path.eye[i * 3 + 2];
-    if (!inside({ min: [bounds.min[0] - BOUNDS_MARGIN_M * .6, 0, bounds.min[2] - BOUNDS_MARGIN_M * .6],
-      max: [bounds.max[0] + BOUNDS_MARGIN_M * .6, 0, bounds.max[2] + BOUNDS_MARGIN_M * .6] }, x, z)) return false;
+    if (!inside(inset, x, z)) return false;
     const g = groundMax(data, x, z, radiusM);
     if (!Number.isFinite(g)) return false;
     minimum[i] = g + LOW_CLEAR_M + pad(g);
@@ -342,12 +345,29 @@ function clearPath(path, data, bounds, heightRange, radiusM = 55, relocated = fa
   return true;
 }
 
+// A measured course is completely specified by the assembled stage. Plan it
+// alongside the terrain, never inside the first GPU frame. Neither the
+// temporary camera survey nor the stage survives eviction through this map.
+const measuredFlights = new WeakMap();
+export async function prepareInlandFlight(data, view) {
+  const { boundsM: bounds, hydrology } = data.manifest;
+  const spine = hydrology?.region?.spine, pair = view.songprintComposition;
+  if (!spine || !pair || !bounds || !view.songRange?.plan?.inland) return null;
+  const route = await prepareInSlices(spineFlightSteps(data, spine, bounds, pair, view), { sliceMs: 5 });
+  measuredFlights.set(data, { id: view.id, route });
+  return route;
+}
+
 /** Build the flight before any movement. Returns null when the region or
  *  the score cannot carry one (the bounded orbit then takes over). */
 export function compileInlandFlight(data, view, movement) {
   const bounds = data?.manifest?.boundsM, pair = view.songprintComposition;
   const region = data?.manifest?.hydrology?.region;
-  if (region?.spine && view.songRange?.plan?.inland && bounds && pair) return compileSpineFlight(data, region.spine, bounds, pair, view);
+  if (region?.spine && view.songRange?.plan?.inland && bounds && pair) {
+    const preflight = measuredFlights.get(data);
+    return preflight && preflight.id === view.id ? preflight.route
+      : finishPreparation(spineFlightSteps(data, region.spine, bounds, pair, view));
+  }
   if (!view.songRange?.plan?.inland || !bounds || !pair || !movement || !region?.rivers?.length) return null;
   const stations = scoreStations(movement);
   const home = scenePoseAt(view, { progress01: .5 });
@@ -362,7 +382,7 @@ export function compileInlandFlight(data, view, movement) {
   if (eyes.length < 2) return null;
   const path = samplePath({ eyes, aims, fovs: home.fovYDeg, spacingM: PATH_SPACING_M, minSamples: 64 });
   const heightRange = [bounds.min[1], bounds.max[1]];
-  if (!clearPath(path, data, bounds, heightRange)) return null;
+  if (!finishPreparation(clearPath(path, data, bounds, heightRange))) return null;
   // Path distance at each stage boundary: the nearest sample to its eye.
   const marks = plan.boundaries.map(b => {
     const target = eyes[keyAt[b]];
@@ -391,26 +411,31 @@ export function compileInlandFlight(data, view, movement) {
 // Song spine flight. The region laid the song's heard time out along one
 // spine; the camera is where the song is. Low through the slots between
 // the song's peaks, over each col at a change, looking down the line.
-const SPINE_AGL_M = 120, SPINE_AIM_AHEAD = 4, SPINE_KEY_EVERY = 1, SPINE_LOOK_M = 1000;
+const SPINE_AGL_M = 120, SPINE_LOOK_M = 1000;
 
-function compileSpineFlight(data, spine, bounds, pair, view) {
+function* spineFlightSteps(data, spine, bounds, pair, view) {
   const course = spine.course;
   if (course.length < 8) return null;
   const home = scenePoseAt(view, { progress01: .5 });
   const eyes = [], aims = [], keyTimes = [];
-  for (let i = 0; i < course.length; i += SPINE_KEY_EVERY) {
-    const [x, z, bed, timeMs] = course[i];
-    const ahead = course[Math.min(course.length - 1, i + SPINE_AIM_AHEAD)];
-    const far = course[Math.min(course.length - 1, i + 3 * SPINE_AIM_AHEAD)];
-    const ax = i + SPINE_AIM_AHEAD < course.length ? ahead[0] : x + (x - course[i - 1][0]) * 4;
-    const az = i + SPINE_AIM_AHEAD < course.length ? ahead[1] : z + (z - course[i - 1][1]) * 4;
-    eyes.push([x, bed + SPINE_AGL_M, z]);
-    aims.push([ax, Math.max(bed, lerp(ahead[2], far[2], .5)) + .7 * SPINE_AGL_M, az]);
+  for (const [x, z, bed, timeMs] of course) {
+    const altitude = lerp(88, SPINE_AGL_M, smoothstep(1500, 9000, timeMs));
+    eyes.push([x, bed + altitude, z]);
+    // Parameterise by eye distance alone. An irregular final course
+    // interval must not inject artificial aim rotation into the speed.
+    aims.push([x, bed + altitude, z + SPINE_LOOK_M]);
     keyTimes.push(timeMs);
   }
-  const path = samplePath({ eyes, aims, fovs: home.fovYDeg, spacingM: PATH_SPACING_M, minSamples: 64 });
+  // The spine already has a key about every 240 m. Two intermediate
+  // samples per 40 m interval are sufficient to measure its arc length.
+  const path = yield* samplePathSteps({ eyes, aims, fovs: home.fovYDeg, spacingM: PATH_SPACING_M, minSamples: 64, subdivisions: 12 });
   const heightRange = [bounds.min[1], bounds.max[1]];
-  if (!clearPath(path, data, bounds, heightRange, 120)) return null;
+  const surfaces = [(x, z) => terrainHeightAt(data, x, z)];
+  if (!data.groundAt) surfaces.push(makeTerrainMeshHeightSampler(data, 'mobile'), makeTerrainMeshHeightSampler(data, 'desktop'));
+  const ground = data.groundAt ? data : { groundAt: (x, z) => Math.max(surfaces[0](x, z), surfaces[1](x, z), surfaces[2](x, z)) };
+  yield;
+  if (!(yield* clearPath(path, ground, bounds, heightRange, 95))) return null;
+  yield;
   // Path distance at each key: the nearest sample, searched forward.
   const keyMarks = [];
   let j = 0;
@@ -419,6 +444,7 @@ function compileSpineFlight(data, spine, bounds, pair, view) {
     for (let k = j; k < Math.min(path.s.length, j + 400); k++) {
       const d = Math.hypot(path.eye[k * 3] - target[0], path.eye[k * 3 + 2] - target[2]);
       if (d < bestD) { bestD = d; best = k; }
+      else if (k > best + 3) break;
     }
     // Project onto the two adjacent segments. Rounding a timed key to the
     // nearest 40 m sample steps the speed, visibly so on a lateral approach.
@@ -439,52 +465,147 @@ function compileSpineFlight(data, spine, bounds, pair, view) {
   const landmarks = [{ id: 'start', label: 'Song range', progress01: 0 }, { id: 'end', label: 'Song range', progress01: 1 }];
   const summits = (view.songRange.plan.slots ?? []).flatMap((slot, i) => {
     const mark = data.manifest.landmarks?.[i];
-    return Number.isFinite(slot.timeMs) && mark?.localM ? [{ timeMs: slot.timeMs,
+    return Number.isFinite(slot.timeMs) && mark?.localM ? [{ timeMs: slot.timeMs, tiles: slot.tiles,
       point: [mark.localM[0], mark.demGroundM, mark.localM[1]] }] : [];
   });
   // A cue owns only its side of the interval between two summits. A close
   // pair can still have two arrivals without overlapping camera moves.
   for (const [i, summit] of summits.entries()) {
     const previous = summits[i - 1], next = summits[i + 1];
-    summit.gatherMs = Math.min(6500, previous ? (summit.timeMs - previous.timeMs) / 2 : summit.timeMs - keyTimes[0]);
-    summit.releaseMs = Math.min(8200, next ? (next.timeMs - summit.timeMs) / 2 : keyTimes.at(-1) - summit.timeMs);
+    summit.gatherMs = Math.min(10800, previous ? (summit.timeMs - previous.timeMs) / 2 : Infinity);
+    summit.releaseMs = Math.min(11400, next ? (next.timeMs - summit.timeMs) / 2 : Infinity);
   }
   const valleyEye = path.eye.slice();
-  const lookout = clearSummitViews(path, clock, summits, data, bounds, heightRange, valleyEye);
+  const region = data.manifest.hydrology.region;
+  const encounters = yield* planEncounters(region, path, clock, summits, surfaces[0]);
+  yield;
+  if (!(yield* clearSummitViews(path, clock, summits, data, bounds, heightRange, ground, surfaces, encounters))) return null;
   // Look along the flight's own cleared line, a little below it, so the
   // camera crests each col with the next slot in view.
   const n = path.s.length, lead = Math.round(SPINE_LOOK_M / PATH_SPACING_M);
   for (let i = 0; i < n; i++) {
     const k = Math.min(n - 1, i + lead), over = i + lead - k;
-    // A regular valley shot looks down its original course even when a
-    // future sample lies on the next summit climb.
-    for (let axis = 0; axis < 3; axis++) {
+    // Look along the valley even on a lateral excursion. Looking along
+    // the relocated path instead can point the camera backwards as the
+    // eye rejoins the valley and push its aim through the eye itself.
+    for (const axis of [0, 2]) {
       const at = k * 3 + axis, end = (n - 1) * 3 + axis;
-      const beyond = axis === 1 ? 0 : over;
-      const valley = valleyEye[at] + beyond * (valleyEye[end] - valleyEye[end - 3]);
-      const shoulder = path.eye[at] + beyond * (path.eye[end] - path.eye[end - 3]);
-      path.aim[i * 3 + axis] = lerp(valley, shoulder, lookout[i]) - (axis === 1 ? 45 : 0);
+      const valley = valleyEye[at] + over * (valleyEye[end] - valleyEye[end - 3]);
+      path.aim[i * 3 + axis] = valley + path.eye[i * 3 + axis] - valleyEye[i * 3 + axis];
     }
+    const y = i * 3 + 1, lift = path.eye[y] - valleyEye[y];
+    const pitchM = clamp(valleyEye[k * 3 + 1] - valleyEye[y], -70, 105) - 54 - Math.min(138, .33 * lift);
+    path.aim[y] = path.eye[y] + pitchM;
   }
-  const riverPoints = (data.manifest.hydrology.region.rivers ?? []).flatMap(r => r.course);
-  const riverLooks = course.map(([x,z]) => {
-    let nearest = 4000, point = null;
-    for (const [rx,rz,bed] of riverPoints) {
-      const distance = Math.hypot(rx - x, rz - z);
-      if (distance >= 300 && distance < nearest) { nearest = distance; point = [rx, bed, rz]; }
+  for (const summit of summits) {
+    const { eyeM, targetM } = pathPoseAt(path, spineTravel(clock, summit.timeMs));
+    summit.turn = bearingDelta(eyeM, targetM, summit.point);
+  }
+  const riverPoints = (region.rivers ?? []).flatMap(r => r.course);
+  const riverLooks = [];
+  for (const [i, mark] of keyMarks.entries()) {
+    const { eyeM, targetM } = pathPoseAt(path, mark);
+    let nearest = 2500 ** 2, point = null;
+    for (const r of riverPoints) {
+      const distance = (r[0] - targetM[0]) ** 2 + (r[1] - targetM[2]) ** 2;
+      if (distance < nearest) { nearest = distance; point = r; }
     }
-    return point;
-  });
-  const passMarks = spine.passes.map(p => ({ id: `pass-${p.timeMs}`, label: 'Change', timeMs: p.timeMs }));
-  return { path, kind: 'inland', spine: true, summits, riverLooks, ...clock, heightRange, kinds: ['spine'], landmarks,
-    times: [0, 1], anchors: [...landmarks.map(l => ({ ...l, kind: 'route' })), ...passMarks.map(m => ({ ...m, kind: 'pass' }))],
+    const turn = point ? bearingDelta(eyeM, targetM, [point[0], point[2], point[1]]) : 0;
+    riverLooks.push(turn * smoothstep(1.3, .45, Math.abs(turn)));
+    if ((i & 15) === 15) yield;
+  }
+  const passMarks = (spine.passes ?? []).map(p => ({ id: `pass-${p.timeMs}`, label: 'Change', timeMs: p.timeMs }));
+  return { path, kind: 'inland', spine: true, summits, riverLooks, encounters, ...clock, heightRange, kinds: ['spine'], landmarks,
+    times: [0, 1], anchors: [...landmarks.map(l => ({ ...l, kind: 'route' })), ...passMarks.map(m => ({ ...m, kind: 'pass' })), ...encounters],
     pivotM: blend(pair.principal.pointM, pair.companion.pointM, .5),
     principalSlot: pair.principal.slotId, companionSlot: pair.companion.slotId };
 }
 
+function bearingDelta(eye, forward, point) {
+  const ax = forward[0] - eye[0], az = forward[2] - eye[2];
+  const bx = point[0] - eye[0], bz = point[2] - eye[2];
+  return Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
+}
+
+// Look at the land before we reach it. Pick the approach in metres so a
+// waterfall doesn't swing behind the eye during the look. Avoid holding any
+// one valley at the expense of a timed summit, and keep idle gaps between
+// panoramas so the viewer comes back into the forest.
+function* planEncounters(region, path, clock, summits, heightAt) {
+  const encounters = [];
+  const open = (t, gap) => summits.every(s => Math.abs(s.timeMs - t) > gap)
+    && encounters.every(s => Math.abs(s.timeMs - t) > gap);
+  const steps = region.spine.course;
+  for (const [kind, group, range] of [
+    ['lake', region.lakes, 3900], ['volcano', region.volcanoes, 13500],
+    ['falls', region.falls, 2100], ['gorge', region.gorges, 2450], ['confluence', region.confluences, 2400],
+  ]) {
+    for (const f of group ?? []) {
+      yield;
+      const point = [f.x, f.waterM ?? f.rimM ?? f.lipM ?? f.bedM, f.z];
+      if (!point.every(Number.isFinite)) continue;
+      const lead = kind === 'volcano' ? 7600 : kind === 'lake' ? 1550 : 950;
+      let best = Infinity, approach;
+      for (let i = 0; i < steps.length - 1; i++) {
+        const [x, z, , timeMs] = steps[i];
+        const dx = point[0] - x, dz = point[2] - z, distance = Math.hypot(dx, dz);
+        if (distance > range || distance < lead * .6 || !open(timeMs, 11600)) continue;
+        const ahead = steps[Math.min(steps.length - 1, i + 4)];
+        const angle = bearingDelta([x, 0, z], [ahead[0], 0, ahead[1]], point);
+        if (Math.abs(angle) > (kind === 'volcano' ? 1.3 : .85)) continue;
+        const score = Math.abs(distance - lead) / lead + .45 * Math.abs(angle);
+        if (score >= best) continue;
+        const eye = pathPoseAt(path, clock.keyMarks[i]).eyeM;
+        // Ignore distant landmarks behind an intervening ridge. Leave a
+        // little room for river banks, lip rocks and shoreline vegetation.
+        let visible = true;
+        for (let d = 90; d < distance; d += 90) {
+          const t = d / distance;
+          if (heightAt(x + dx * t, z + dz * t) > lerp(eye[1], point[1] + 14, t)) { visible = false; break; }
+        }
+        if (visible) { best = score; approach = { id: f.id, kind, timeMs, point, turn: angle }; }
+      }
+      if (approach) encounters.push(approach);
+    }
+  }
+  // The spine's passes are local maxima of musical novelty. Prefer those
+  // where the far side actually drops away. Space wide views out, with a
+  // last chance on the closing passage.
+  const end = clock.keyTimes.at(-1);
+  const dropAt = timeMs => {
+    const mark = spineTravel(clock, timeMs);
+    return pathPoseAt(path, mark).eyeM[1] - pathPoseAt(path, mark + 2400).eyeM[1];
+  };
+  const wide = (timeMs, liftM) => encounters.push({ kind: 'panorama', id: 'vista-' + timeMs, timeMs, liftM });
+  const candidates = (region.spine.passes ?? []).map(p => ({ timeMs: p.timeMs, drop: dropAt(p.timeMs) }));
+  candidates.sort((a, b) => b.drop - a.drop);
+  for (const { timeMs, drop } of candidates) {
+    if (timeMs < 18000 || !open(timeMs, 14700)) continue;
+    if (encounters.some(e => e.kind === 'panorama' && Math.abs(timeMs - e.timeMs) < 42000)) continue;
+    wide(timeMs, clamp(310 + .6 * drop, 250, 430));
+  }
+  // Strong changes can coincide with a timed summit. In this case climb
+  // above the best remaining valley drop, with enough time either side to
+  // see it open. A closing vista should arrive before the song fades.
+  if (end >= 48000 && !encounters.some(e => e.kind === 'panorama')) {
+    let best = -Infinity, when;
+    for (const timeMs of clock.keyTimes) {
+      if (timeMs < 17000 || timeMs > end - 4000 || !open(timeMs, 12200)) continue;
+      const drop = dropAt(timeMs);
+      const score = drop - .003 * Math.abs(timeMs - end * .72);
+      if (score > best) { best = score; when = timeMs; }
+    }
+    if (when) wide(when, 380);
+  }
+  if (end > 50000 && open(end - 4000, 14700)
+    && !encounters.some(e => e.kind === 'panorama' && e.timeMs > end - 55000)) {
+    wide(end - 4000, 400);
+  }
+  return encounters.sort((a, b) => a.timeMs - b.timeMs);
+}
+
 // A nearby crest can hide the tagged summit after a measured massif is placed
-// on the stage floor. Prefer the summit itself. If seeing it would take an
-// excessive climb, frame a visible part of its own crown within 480 metres.
+// on the stage floor. Prefer that summit, then its visible crown.
 const SUMMIT_LIFT_LIMIT_M = 450;
 
 function sightlineLift(surfaces, eyes, point, limit) {
@@ -508,15 +629,55 @@ function sightlineLift(surfaces, eyes, point, limit) {
   return lift;
 }
 
+// An upland floor can make a different spur the highest point of the
+// *same surveyed block*. Survey its high ground before sending the eye
+// kilometres sideways. Rank by angular prominence, then validate the
+// approach on the actual desktop and mobile triangles.
+function* visibleSpur(data, surfaces, eyes, { tiles, point }) {
+  if (!tiles || !data.byIndex || !data.grid) return null;
+  const [x0, z0, width, depth] = tiles, { cellSizeM, originM } = data.grid;
+  const candidates = [], eye = eyes[2];
+  for (let iz = z0; iz < z0 + depth; iz++) {
+    for (let ix = x0; ix < x0 + width; ix++) {
+      const tile = data.byIndex.get(ix + ',' + iz);
+      if (!tile || tile.maxY < point[1] - 240) continue;
+      const step = Math.max(1, Math.round(80 / (tile.stride * cellSizeM)));
+      let best = null;
+      for (let v = 0; v < tile.samples; v += step) for (let u = 0; u < tile.samples; u += step) {
+        const y = tile.heightsM[v * tile.samples + u];
+        if (y < point[1] - 240) continue;
+        const x = originM[0] + (ix * data.cells + u * tile.stride) * cellSizeM;
+        const z = originM[1] + (iz * data.cells + v * tile.stride) * cellSizeM;
+        const distance = Math.hypot(x - eye[0], z - eye[2]);
+        if (distance < 1600) continue;
+        const score = (y - eye[1]) / distance - .000004 * Math.hypot(x - point[0], z - point[2]);
+        if (!best || score > best.score) best = { point: [x, y, z], score };
+      }
+      if (best) candidates.push(best);
+    }
+    yield;
+  }
+  let best = null;
+  for (const candidate of candidates.sort((a, b) => b.score - a.score).slice(0, 12)) {
+    const lift = sightlineLift(surfaces, eyes, candidate.point, best?.lift ?? SUMMIT_LIFT_LIMIT_M);
+    if (lift <= SUMMIT_LIFT_LIMIT_M && (!best || lift < best.lift)) best = { ...candidate, lift };
+    if (lift < 60) break;
+    yield;
+  }
+  return best;
+}
+
 // A ridge can fill the entire sightline from the valley. Search for a
 // shoulder that can see the actual survey crown, with a bounded climb above
 // its own ground. Test the approach and departure as well as the cue.
-function summitLookout(data, surfaces, bounds, eyes, point) {
+function* summitLookout(data, surfaces, bounds, eyes, point, rampTime) {
   const mid = eyes[2], azimuth = Math.atan2(point[0] - mid[0], point[2] - mid[2]);
+  const limitM = .17 * rampTime, riseLimitM = .032 * rampTime;
   let best = null;
-  for (const radius of [750, 1500, 2500, 3800, 5500, 7500, 9500]) {
-    if (best && radius >= best.cost) break;
+  for (const radius of [750, 1500, 2500, 3800, 4600, 5500]) {
+    if (radius > limitM || (best && radius >= best.cost)) break;
     for (let degrees = -180; degrees < 180; degrees += 15) {
+      if (degrees % 60 === 0) yield;
       const angle = azimuth + degrees * Math.PI / 180;
       const dx = radius * Math.sin(angle), dz = radius * Math.cos(angle);
       const shifted = eyes.map(([x, y, z]) => [x + dx, y, z + dz]);
@@ -526,11 +687,11 @@ function summitLookout(data, surfaces, bounds, eyes, point) {
         climb = Math.max(climb, groundMax(data, eye[0], eye[2], 120) + SPINE_AGL_M - eye[1]);
         lowGround = Math.min(lowGround, terrainHeightAt(data, eye[0], eye[2]) - eye[1]);
       }
-      if (!Number.isFinite(climb)) continue;
+      if (!Number.isFinite(climb) || climb > riseLimitM) continue;
       for (const eye of shifted) eye[1] += climb;
       const lift = sightlineLift(surfaces, shifted, point, SUMMIT_LIFT_LIMIT_M);
       const cost = radius + 2 * (climb + lift) + 3 * Math.max(0, climb + lift - lowGround - 550);
-      if (lift <= SUMMIT_LIFT_LIMIT_M && (!best || cost < best.cost)) best = { dx, dz, lift: climb + lift, cost };
+      if (lift <= SUMMIT_LIFT_LIMIT_M && climb + lift < riseLimitM && (!best || cost < best.cost)) best = { dx, dz, lift: climb + lift, cost };
     }
   }
   return best;
@@ -563,10 +724,7 @@ function smoothLookoutAltitude(path, times) {
   }
 }
 
-function clearSummitViews(path, clock, summits, data, bounds, heightRange, valleyEye) {
-  const surfaces = [(x, z) => terrainHeightAt(data, x, z)];
-  if (!data.groundAt) surfaces.push(makeTerrainMeshHeightSampler(data, 'mobile'), makeTerrainMeshHeightSampler(data, 'desktop'));
-  const ground = { groundAt: (x, z) => Math.max(...surfaces.map(heightAt => heightAt(x, z))) };
+function* clearSummitViews(path, clock, summits, data, bounds, heightRange, ground, surfaces, encounters) {
   // Schedule the excursion in heard seconds. A loud, fast run must not
   // compress a multi-kilometre turn into its loudest few beats.
   const sampleTimes = new Float64Array(path.s.length);
@@ -576,9 +734,15 @@ function clearSummitViews(path, clock, summits, data, bounds, heightRange, valle
     sampleTimes[i] = lerp(clock.keyTimes[k], clock.keyTimes[k + 1], clamp01((path.s[i] - clock.keyMarks[k]) / (span || 1)));
   }
   let shifted = false;
-  const coverage = new Float32Array(path.s.length);
   const ease = u => u ** 3 * (10 + u * (-15 + 6 * u));
+  for (const shot of encounters) if (shot.liftM) {
+    for (let i = 0; i < path.s.length; i++) {
+      const u = clamp01(1 - Math.abs(sampleTimes[i] - shot.timeMs) / 11900);
+      path.eye[3 * i + 1] += ease(u) * shot.liftM;
+    }
+  }
   for (const [index, summit] of summits.entries()) {
+    yield;
     const previous = summits[index - 1], next = summits[index + 1];
     const hold = Math.min(1500, (summit.timeMs - (previous?.timeMs ?? -Infinity)) / 4,
       ((next?.timeMs ?? Infinity) - summit.timeMs) / 4);
@@ -587,8 +751,13 @@ function clearSummitViews(path, clock, summits, data, bounds, heightRange, valle
     const tagged = summit.point;
     let lift = sightlineLift(surfaces, eyes, tagged, SUMMIT_LIFT_LIMIT_M);
     if (lift > SUMMIT_LIFT_LIMIT_M) {
+      const spur = yield* visibleSpur(data, surfaces, eyes, summit);
+      if (spur) { summit.point = spur.point; lift = spur.lift; }
+    }
+    if (lift > SUMMIT_LIFT_LIMIT_M) {
       let best = Infinity;
       for (let dz = -480; dz <= 480; dz += 80) for (let dx = -480; dx <= 480; dx += 80) {
+        if (dx === -480) yield;
         const offset = Math.hypot(dx, dz);
         if (!offset || offset > 480 || offset >= best) continue;
         const x = tagged[0] + dx, z = tagged[2] + dz, y = terrainHeightAt(data, x, z);
@@ -601,7 +770,9 @@ function clearSummitViews(path, clock, summits, data, bounds, heightRange, valle
         }
       }
     }
-    const lookout = lift > SUMMIT_LIFT_LIMIT_M && summitLookout(ground, surfaces, bounds, eyes, tagged);
+    const nearestCueMs = Math.min(summit.timeMs - (previous?.timeMs ?? -Infinity), (next?.timeMs ?? Infinity) - summit.timeMs);
+    const rampTime = Math.min(33000, .44 * nearestCueMs - hold);
+    const lookout = lift > SUMMIT_LIFT_LIMIT_M && (yield* summitLookout(ground, surfaces, bounds, eyes, tagged, rampTime));
     let dx = 0, dz = 0;
     if (lookout) {
       ({ dx, dz, lift } = lookout);
@@ -610,18 +781,11 @@ function clearSummitViews(path, clock, summits, data, bounds, heightRange, valle
     if (!lift && !lookout) continue;
     // One broad, smooth climb per reveal. The envelope has zero slope at
     // the start, the plateau and the end. No per-frame occlusion feedback.
-    const rampMs = Math.max(6500, 36 * Math.min(SUMMIT_LIFT_LIMIT_M, lift), 5 * Math.hypot(dx, dz));
-    // Reserve regular valley flight between encounters. The outer margin
-    // fades the clearance filter only after the eye has rejoined that route.
-    const nearestCueMs = Math.min(summit.timeMs - (previous?.timeMs ?? -Infinity), (next?.timeMs ?? Infinity) - summit.timeMs);
-    const outer = Math.min(18000, .42 * nearestCueMs, hold + rampMs + 3500);
-    const margin = Math.min(3500, (outer - hold) / 3), inner = outer - margin;
+    const rampMs = Math.min(rampTime, Math.max(6500, 31 * lift, 6 * Math.hypot(dx, dz)));
     for (let i = 0; i < path.s.length; i++) {
       const delta = Math.abs(sampleTimes[i] - summit.timeMs);
-      if (delta >= outer) continue;
-      coverage[i] = delta <= inner ? 1 : ease((outer - delta) / margin);
-      if (delta >= inner) continue;
-      const u = delta <= hold ? 1 : (inner - delta) / (inner - hold);
+      if (delta >= rampMs + hold) continue;
+      const u = delta <= hold ? 1 : 1 - (delta - hold) / rampMs;
       // Quintic interpolation matches position, velocity and acceleration
       // to the low flight and to the brief viewing plateau.
       const weight = ease(u);
@@ -630,15 +794,11 @@ function clearSummitViews(path, clock, summits, data, bounds, heightRange, valle
       path.eye[3 * i + 2] += dz * weight;
     }
   }
-  if (shifted) {
-    clearPath(path, ground, bounds, heightRange, 120, true);
-    smoothLookoutAltitude(path, sampleTimes);
-    for (let i = 0; i < path.s.length; i++) {
-      const y = 3 * i + 1;
-      path.eye[y] = lerp(valleyEye[y], path.eye[y], coverage[i]);
-    }
-  }
-  return coverage;
+  if (shifted && !(yield* clearPath(path, ground, bounds, heightRange, 120, true))) return false;
+  // Never blend this safety envelope back into an unchecked lower flight.
+  // A tall shoulder needs its whole descent, even past the framing cue.
+  smoothLookoutAltitude(path, sampleTimes);
+  return true;
 }
 
 function spineTravel(route, timeMs) {
@@ -651,6 +811,36 @@ function spineTravel(route, timeMs) {
   const u2 = u * u, u3 = u2 * u;
   return m[lo] + (3 * u2 - 2 * u3) * (m[hi] - m[lo])
     + span * ((u3 - 2 * u2 + u) * route.keyRates[lo] + (u3 - u2) * route.keyRates[hi]);
+}
+
+// The analysis stores whole two-second windows. Let the last approach run
+// through the remaining audio, leaving earlier cues at their heard times.
+// For recordings longer than the analysis cap, spread the complete route
+// across the recording instead of stopping once the samples run out.
+function stationTime(now, durationMs, measuredMs) {
+  if (!(durationMs > measuredMs)) return now;
+  const tail = durationMs - measuredMs, window = Math.max(8000, tail * 3);
+  if (window >= durationMs) return now * measuredMs / durationMs;
+  return now - tail * smoothstep(durationMs - window, durationMs, now);
+}
+
+// Interpolate bearing, not target coordinates. Blending two almost
+// opposite aim vectors would look through the eye and whip the horizon.
+function turnAim(eye, target, angle, slope, weight) {
+  const x = target[0] - eye[0], z = target[2] - eye[2];
+  const c = Math.cos(angle * weight), s = Math.sin(angle * weight);
+  return [eye[0] + c * x - s * z, lerp(target[1], eye[1] + slope * Math.hypot(x, z), weight),
+    eye[2] + s * x + c * z];
+}
+
+function riverTurnAt(route, now) {
+  const t = route.keyTimes;
+  let i = 0, end = t.length - 1;
+  while (end - i > 1) {
+    const k = (i + end) >> 1;
+    if (t[k] <= now) i = k; else end = k;
+  }
+  return lerp(route.riverLooks[i], route.riverLooks[end], smoothstep(t[i], t[end], now));
 }
 
 function distanceAt(route, i, u) {
@@ -668,12 +858,17 @@ export function inlandFlightPose(pose, route, movement, { heightAt, baseM = 0, r
   let i = 0;
   while (i < route.times.length - 2 && p >= route.times[i + 1]) i++;
   const u = clamp01((p - route.times[i]) / (route.times[i + 1] - route.times[i]));
-  const now = movement.timeMs ?? 0;
+  const heard = movement.timeMs ?? 0;
+  const now = route.spine ? stationTime(heard, movement.travelMs, route.keyTimes.at(-1)) : heard;
   const summit = route.summits?.length
     ? route.summits.reduce((a, b) => Math.abs(a.timeMs - now) <= Math.abs(b.timeMs - now) ? a : b) : null;
   const age = summit ? now - summit.timeMs : 0;
   const span = summit ? Math.max(1, age < 0 ? summit.gatherMs : summit.releaseMs) : 1;
-  const shoulder = summit ? 1 - smoothstep(0, span, Math.abs(age)) : 0;
+  // Near the opening or close the easing window must still land on the
+  // actual first and last stations, even when a cue lies a second inside.
+  const travelSpan = summit ? Math.max(1, Math.min(span, age < 0
+    ? summit.timeMs - route.keyTimes[0] : route.keyTimes.at(-1) - summit.timeMs)) : 1;
+  const shoulder = summit ? 1 - smoothstep(0, travelSpan, Math.abs(age)) : 0;
   // Ease the truck through the arrival without stopping its foreground
   // parallax. This clock passes through the original cue and both endpoints.
   const travelMs = now - .46 * age * shoulder * shoulder;
@@ -684,8 +879,13 @@ export function inlandFlightPose(pose, route, movement, { heightAt, baseM = 0, r
   if (rising) {
     const [x, , z] = flight.eyeM, ground = heightAt(x, z);
     if (!Number.isFinite(ground)) return pose;
-    flight.eyeM[1] += drawnY(x, ground, z) - ground;
-    flight.targetM[1] = drawnY(...flight.targetM);
+    // A lifted segment tracks the smoothed path instead of copying every
+    // crag below into camera motion as the world grows. Near the ground
+    // keep the original absolute clearance over its rising surface.
+    const clearance = Math.min(SPINE_AGL_M, flight.eyeM[1] - ground);
+    const shift = drawnY(x, flight.eyeM[1] - clearance, z) + clearance - flight.eyeM[1];
+    flight.eyeM[1] += shift;
+    flight.targetM[1] += shift;
   }
   const eyeM = blend(pose.eyeM, flight.eyeM, gain);
   const sourceGround = heightAt(eyeM[0], eyeM[2]);
@@ -695,31 +895,43 @@ export function inlandFlightPose(pose, route, movement, { heightAt, baseM = 0, r
   const pad = DEFORM_PAD_M * (h1 > h0 ? clamp01((sourceGround - h0) / (h1 - h0)) ** 2 : 1);
   eyeM[1] = Math.max(eyeM[1], groundM + LOW_CLEAR_M * .8 + pad);
   let target = flight.targetM;
+  let kind = route.kinds[i];
+  if (route.spine) {
+    const shot = route.encounters.find(e => Math.abs(e.timeMs - now) < 6000);
+    if (shot) {
+      kind = shot.kind;
+      if (shot.point) {
+        const weight = smoothstep(6000, 1000, Math.abs(shot.timeMs - now));
+        const y = rising ? drawnY(...shot.point) : shot.point[1];
+        const slope = clamp((y - eyeM[1]) / Math.max(750, distanceXZ(eyeM, shot.point)), -.22, .19);
+        target = turnAim(eyeM, target, shot.turn, slope, .72 * weight);
+      }
+    }
+    if (movement.subject === 'river') {
+      target = turnAim(eyeM, target, riverTurnAt(route, now), -.16, .4 * movement.subjectWeight);
+    }
+  }
   if (summit) {
     // Settle just below the crown as the phrase lands, so its shoulders
     // fill the lower frame. Lyrics can extend the look on either side.
     const hold = Math.min(age < 0 ? 700 : 1500, span * .35);
     const envelope = 1 - smoothstep(hold, span, Math.abs(age));
     const distance = distanceXZ(eyeM, summit.point) || 1;
-    const aim = eyeM.map((v, k) => v + (summit.point[k] - v) * SPINE_LOOK_M / distance);
     const crownY = rising ? drawnY(...summit.point) : summit.point[1];
     const headroom = .18 * Math.tan((pose.fovYDeg ?? flight.fovYDeg) * Math.PI / 360);
-    aim[1] = eyeM[1] + SPINE_LOOK_M * ((crownY - eyeM[1]) / distance - headroom);
     const lyric = (movement.lyricKind === 'chorus' ? .65 : .35) * (movement.lyricFocus ?? 0);
-    const peakWeight = movement.subject === 'peak' ? .8 * movement.subjectWeight : 0;
-    target = blend(target, aim, Math.max(peakWeight, envelope + lyric * envelope * (1 - envelope)));
-    if (movement.subject === 'river') {
-      const index = route.keyTimes.findIndex(t => t >= now);
-      const river = route.riverLooks[index];
-      if (river) {
-        const length = distanceXZ(eyeM, river) || 1;
-        const riverAim = eyeM.map((v, k) => v + (river[k] - v) * SPINE_LOOK_M / length);
-        if (rising) riverAim[1] = eyeM[1] + (drawnY(...river) - eyeM[1]) * SPINE_LOOK_M / length;
-        target = blend(target, riverAim, .7 * movement.subjectWeight);
-      }
+    const peakWeight = movement.subject === 'peak' ? .45 * movement.subjectWeight : 0;
+    if (envelope > 0) {
+      const raw = bearingDelta(eyeM, target, summit.point);
+      const angle = raw + 2 * Math.PI * Math.round((summit.turn - raw) / (2 * Math.PI));
+      // Two peaks on opposite banks can fall on neighbouring lyric
+      // lines. A short interval permits a glance, not a full turn.
+      const room = Math.min(1, Math.min(summit.gatherMs, summit.releaseMs) / 9000);
+      const weight = room * (envelope + Math.max(peakWeight, lyric) * envelope * (1 - envelope));
+      target = turnAim(eyeM, target, angle, (crownY - eyeM[1]) / distance - headroom, weight);
+      if (weight > .35) kind = 'summit';
     }
   }
-  const kind = route.kinds[i];
   return { ...pose, eyeM, targetM: blend(pose.targetM, target, gain), songprintOrbit: {
     progress01: p, gain, routeStyle: route.kind, pivotM: route.pivotM, travelM, mode: kind,
     aglM: Math.round(eyeM[1] - groundM),
