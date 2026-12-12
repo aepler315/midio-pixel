@@ -4,6 +4,8 @@ Play a local recording and follow its rivers, ridges and forest canopy from the 
 
 **Browse files** opens a song or synchronized stems. **Use a music folder** and **Make playlist** play separate tracks. The player uses the recording's own sound. Press **F** for fullscreen, **Space** to pause, or tap to wake the controls.
 
+![Warm mist rising through a forested valley in Midio Pixel](docs/wilderness/inversion.png)
+
 ### The landscape
 
 - **One pixel grid.** Classic is 320×180 and Detailed is 640×360. Three intermediate sizes and automatic detail growth are available. The sky, water, particles, weather, light and type share the final grid. Free motion samples fixed patches of terrain in world metres so nearby rock has broad marks and distant summits keep their contours. Presentation uses nearest-neighbour scaling.
