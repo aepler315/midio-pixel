@@ -85,11 +85,13 @@ test('a failed signature stage restores catalog camera, rise and weather immedia
 test('effects share final heard time and freeze music independently of terrain motion', () => {
   const sim = fakeSim(2);
   sim.heardTimeMs = 10100;
+  sim.stereoField = { balance: Float32Array.from({ length: 101 }, (_, i) => i === 100 ? .5 : 0),
+    width: new Float32Array(101).fill(.75) };
   const calls = [];
   sim.biomes.ridgeMusicSession = { sample(at) {
     calls.push(at);
     return { bands: [.8, .7, .3, .4, .4, .5, .8], pressureEnergy01: .7,
-      bassPressure01: .75, rhythmAccent01: .8, kick01: .9, activity01: .8,
+      bassPressure01: .75, rhythmAccent01: .8, kick01: .9, activity01: .8, lowBurst01: .3, highBurst01: .7,
       motionPresence01: 1, motionMelody: { activity: .6, pitch01: .7 } };
   } };
   sim.biomes.conductor = { timeline: [
@@ -97,6 +99,8 @@ test('effects share final heard time and freeze music independently of terrain m
     { tMs: 11000, role: 'RHYTHM', kick: true, vel: 1, src: 'midi' },
   ] };
   const first = buildRangeFrame({ frameId: 1, sim, pose });
+  assert.deepEqual(first.terrainLight, { balance: .5, width: .75, lowBurst01: .3, highBurst01: .7 });
+  assert.ok(Object.isFrozen(first.terrainLight));
   assert.ok(first.effects?.kick > .1);
   assert.ok(first.effects.bass > .1);
   assert.ok(first.effects.accents.every(a => a.ageSec >= 0));
@@ -109,6 +113,7 @@ test('effects share final heard time and freeze music independently of terrain m
   assert.deepEqual(repeated.effects, first.effects);
   sim.biomes.terrainPreview = true;
   const preview = buildRangeFrame({ frameId: 3, sim, pose });
+  assert.equal(preview.terrainLight, null);
   assert.equal(preview.effects.kick, 0);
   assert.deepEqual(preview.effects.accents, []);
 });

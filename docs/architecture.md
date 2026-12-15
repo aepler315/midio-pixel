@@ -37,6 +37,23 @@ replaced by whole-song results: history and committed-time handoff keep already
 heard construction/weather/camera from jumping. Export APIs sample a fixed clock;
 these are useful for screenshots and cannot measure delivered live FPS.
 
+**Terrain lighting** follows the stereo mix and short changes in timbre.
+`StereoField.js` estimates left and right RMS and correlation from up to 256
+sample pairs per 100 ms window after every decode, including cache hits.
+Signed balance nudges both lights along their surveyed paths. Independent
+left and right content broadens the light. A signal copied to the other
+channel, even at a different gain or with inverted polarity, stays focused.
+The two smoothed tracks take about 94 KiB for a 20-minute stereo recording.
+
+`RidgeMotionHistory.js` follows a slower baseline in each of the seven
+existing bands. A short rise above that baseline focuses the amber light
+below 250 Hz or the turquoise light at higher frequencies. Only the strongest
+rise in each register contributes. A sustained sound settles back to the
+usual radius. This also works in mono. The timing of the electrical crest,
+the power of each light and the path through the landscape stay independent
+of these controls. The history stores the filters with its regular checkpoints
+so seeking and the handoff to full analysis preserve their timing.
+
 **Returning summits** is enabled by default under **Settings → Landscape**.
 After the opening pass, a worker measures the full recording’s pitch-class motion.
 It emits a versioned 16-height outline and timed points for recurring 12-second

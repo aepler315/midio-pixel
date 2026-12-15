@@ -71,6 +71,38 @@ test('tempo changes preserve the route and continuous phase across the beat', ()
   assert.ok(upbeat[1][0] < after[1][0]);
 });
 
+test('both terrain lights follow the same pan across oppositely surveyed paths', () => {
+  const p = landscape();
+  const at = balance => lights(p, 3200, { terrainLight: { balance } });
+  const centre = at(0), left = at(-1), right = at(1);
+  for (const i of [0, 1]) {
+    assert.ok(left[i][0] < centre[i][0] && right[i][0] > centre[i][0]);
+    assert.equal(left[i][3], right[i][3]);
+  }
+  assert.ok(p.data.groundAt(...left[0]) > 610 && p.data.groundAt(...right[1]) < 230);
+  lights(p, 10000);
+  assert.deepEqual(at(-1), left);
+  assert.deepEqual(at(0), lights(p, 3200));
+});
+
+test('diffuse audio broadens both lights and band-local bursts focus one without triggering a discharge', () => {
+  const p = landscape();
+  const at = terrainLight => lights(p, 3300, { terrainLight });
+  const plain = at({}), broad = at({ width: 1 });
+  const low = at({ lowBurst01: .8 }), high = at({ highBurst01: .8 });
+  for (const i of [0, 1]) {
+    assert.ok(broad[i][2] < plain[i][2], 'smaller inverse radius is wider');
+    assert.equal(broad[i][3], plain[i][3]);
+    assert.equal(low[i][3], high[i][3]);
+  }
+  assert.ok(low[1][2] > plain[1][2] && high[0][2] > plain[0][2]);
+  assert.deepEqual(low[0], plain[0]);
+  assert.deepEqual(high[1], plain[1]);
+  assert.deepEqual(high[2], [0, 0, 0, 0]);
+  const silent = lights(p, 3300, { effects: {}, terrainLight: { balance: .8, width: .9, highBurst01: 1 } });
+  assert.ok(silent.flat().every(v => v === 0));
+});
+
 test('unavailable terrain, a silent frame or a passage transition clears the old light', () => {
   const p = landscape();
   const beatTransport = { periodMs: 500 };

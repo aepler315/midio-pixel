@@ -82,8 +82,8 @@ function along(path, t, axis) {
   return lerp(path[a], path[a + 2], k - i);
 }
 
-function place(light, trace, t, intensity) {
-  light.set(along(trace.path, t, 0), along(trace.path, t, 1), trace.inverseRadius, intensity);
+function place(light, trace, t, intensity, radiusScale) {
+  light.set(along(trace.path, t, 0), along(trace.path, t, 1), trace.inverseRadius / radiusScale, intensity);
 }
 
 export function syncTerrainMusicLights(p, frame) {
@@ -104,7 +104,16 @@ export function syncTerrainMusicLights(p, frame) {
   const phase = timeMs / PASSAGE_MS, block = Math.floor(phase), position = phase - block;
   const fade = smoothstep(0, .14, Math.min(position, 1 - position));
   const pulse = beat?.freeTime ? 0 : beat?.phase01 || 0;
-  const t = position + .047 * fade * (pulse - smoothstep(0, 1, pulse));
+  const travel = position + .047 * fade * (pulse - smoothstep(0, 1, pulse));
+  // The two traces run in opposite directions. A positive RMS balance
+  // moves both to camera right. Taper the offset to zero at the endpoints
+  // so a hard pan cannot leave the surveyed path or move the next passage.
+  const field = frame.terrainLight;
+  const offset = .72 * travel * (1 - travel) * (field?.balance || 0);
+  const t = travel + offset;
+  // Spread diffuse passages and focus short attacks in their own register.
+  // Keep centre power, silence gates and electrical arrival timing intact.
+  const spread = 1 + .42 * clamp01(field?.width);
   const envelope = presence * fade;
   const route = frame.songprintOrbitEnabled !== false && frame.performance?.songprintOrbit
     && p.inlandFlight?.route?.kind === 'inland' ? p.inlandFlight.route : null;
@@ -113,9 +122,11 @@ export function syncTerrainMusicLights(p, frame) {
   if (!plan || plan.block !== block || plan.seed !== seed || plan.route !== route || plan.tour !== tour) {
     plan = p.terrainLights = planLights(p, seed, route, tour, block);
   }
-  if (plan.valley) place(valley, plan.valley, t, envelope * (.17 + .46 * bass + .19 * energy + .16 * (fx.kick || 0)));
+  if (plan.valley) place(valley, plan.valley, travel - offset, envelope * (.17 + .46 * bass + .19 * energy + .16 * (fx.kick || 0)),
+    spread * (1 - .38 * clamp01(field?.lowBurst01)));
   if (!plan.divide) return;
-  place(crest, plan.divide, t, envelope * (.25 + .48 * melody + .25 * energy + .16 * (fx.treble || 0)));
+  place(crest, plan.divide, t, envelope * (.25 + .48 * melody + .25 * energy + .16 * (fx.treble || 0)),
+    spread * (1 - .38 * clamp01(field?.highBurst01)));
   // A held loud passage, repeated beats and decorative section cuts do
   // not warrant a discharge. Reserve it for a major change or summit cue.
   const lift = smoothstep(.55, .88, frame.music?.landMoment01 || 0) * smoothstep(.28, .65, fx.atmosphere || 0);

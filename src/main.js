@@ -5,6 +5,7 @@ import { Conductor } from './core/Conductor.js';
 import { advanceFixedStepClock } from './core/FixedStepClock.js';
 import { ParamBus } from './core/ParamBus.js';
 import { audioToTimeline } from './audio/AudioAdapter.js';
+import { buildStereoField } from './audio/StereoField.js';
 import {
   OPENING_SECONDS, asOpening, buildAudioOverview, sliceAudioBuffer, useOpeningAnalysis,
 } from './audio/OpeningAnalysis.js';
@@ -2095,6 +2096,7 @@ function startTimeline(timelineData, extra = {}) {
     intent: extra.cameraRunIntent || 'fresh', requestedMultiplier: requestedRailPace, tours: heardTours });
   activeCameraSchedule = null;
   sim.audioOverview = timelineData.audioOverview || null;
+  sim.stereoField = timelineData.stereoField || null;
   // Each highlight frame records the run and look that drew it, so the
   // COMPLETE panel can draw it again at 4K (ReelExport.js). An export's own
   // reel is never shown.
@@ -3029,6 +3031,7 @@ async function loadAudioFiles(files, { selection = null, sourceMetadata = null, 
     data.lyricSections = null;
     data.syncedLyrics = null;
     data.audioOverview = buildAudioOverview(audioBuffer);
+    data.stereoField = buildStereoField(audioBuffer);
     const opened = data;
     preparedData = data;
     // The whole analysis lands on the song (and freezes its identity), then
