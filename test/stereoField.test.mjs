@@ -82,3 +82,19 @@ test('a weaker concurrent rise cannot stack on a stronger one or trigger the oth
   }
   assert.equal(single.sample(10).highBurst01, 0, 'a recording already playing at the start has no invented attack');
 });
+
+test('terrain register follows the calibrated band centroid causally across seeks, sample rates and analysis upgrades', () => {
+  const low = history(0), high = history(6), slow = history(6, 50);
+  assert.equal(high.sample(999.999).register01, .5);
+  assert.ok(high.sample(1120).register01 > .5 && high.sample(1800).register01 > high.sample(1120).register01);
+  assert.ok(Math.abs(high.sample(1500).register01 - slow.sample(1500).register01) < 1e-10);
+  assert.ok(Math.abs(low.sample(5600).register01 - .2) < 1e-4);
+  assert.ok(Math.abs(high.sample(5600).register01 - .8) < 1e-4);
+  const mixed = createRidgeMusicSampler({ previous: low, primary: high, handoffStartMs: 2600 });
+  assert.equal(mixed.sample(2600).register01, low.sample(2600).register01);
+  assert.ok(Math.abs(mixed.sample(2850).register01 - .5) < 1e-10);
+  assert.equal(mixed.sample(3100).register01, high.sample(3100).register01);
+  const heard = mixed.sample(2761.25);
+  for (let i = 0; i < 6000; i += 15) mixed.sample(i);
+  assert.deepEqual(mixed.sample(2761.25), heard);
+});

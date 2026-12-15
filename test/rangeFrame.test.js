@@ -118,6 +118,30 @@ test('effects share final heard time and freeze music independently of terrain m
   assert.deepEqual(preview.effects.accents, []);
 });
 
+test('terrain handoffs read the heard position at every quality and restore after reverse seeking', () => {
+  const sim = fakeSim(2);
+  sim.stereoField = { balance: new Float32Array(101),
+    width: Float32Array.from({ length: 101 }, (_, i) => i === 100 ? 1 : i === 99 ? .5 : 0) };
+  sim.biomes.ridgeMusicSession = {
+    sample: () => ({ register01: .5, bassPressure01: .5, pressureEnergy01: .6,
+      activity01: .5, motionPresence01: 1, motionMelody: { activity: 0, pitch01: .5 } }),
+    sampleEffects: () => ({ energy: .6, bass: .5, melody: .2, treble: .5, kick: 0 }),
+  };
+  const at = ms => {
+    sim.heardTimeMs = ms;
+    return buildRangeFrame({ frameId: ms, sim, pose }).terrainLight;
+  };
+  assert.equal(at(9900).valley, 1);
+  const centre = at(10000);
+  assert.equal(centre.shoulder, 1);
+  assert.ok(centre.master > 0 && Object.isFrozen(centre));
+  assert.equal(at(10100).crest, 1);
+  sim.perf.level = 6;
+  assert.deepEqual(at(10000), centre);
+  sim.biomes.terrainPreview = true;
+  assert.equal(at(10000), null);
+});
+
 test('frame prefers generation-owned effects to the conductor updated during analysis', () => {
   const sim = fakeSim(8);
   sim.heardTimeMs = 1050;

@@ -11,7 +11,7 @@ import { ActiveIntervalIndex, conservativeIntervalEnd } from './ActiveIntervalIn
 
 const freeze = a => Object.freeze(a);
 const zero = () => ({ bands: Array(7).fill(0), levels: Array(7).fill(0), depths: Array(7).fill(0), armed: Array(7).fill(true), flashMs: Array(7).fill(-Infinity),
-  bed: Array(7).fill(0), lowBurst01: 0, highBurst01: 0, energy: 0, motionPresence01: 0, melodyActivity: 0, melodyPitchWeight: 0 });
+  bed: Array(7).fill(0), lowBurst01: 0, highBurst01: 0, register01: .5, energy: 0, motionPresence01: 0, melodyActivity: 0, melodyPitchWeight: 0 });
 const copy = s => ({ ...s, bands: [...s.bands], levels: [...s.levels], depths: [...s.depths], armed: [...s.armed], flashMs: [...s.flashMs], bed: [...s.bed] });
 const follow = (v, raw, dt, attack, release) => v + (1 - Math.exp(-dt / (raw > v ? attack : release))) * (raw - v);
 let sessionId = 0;
@@ -151,8 +151,10 @@ export class RidgeMotionHistory {
       // neon-visualize B's per-band persistence, on the heard clock using
       // D's time-based attack/release. A positive residual focuses a
       // light without adding a beat or claiming an isolated instrument.
-      let low = 0, high = 0;
+      let low = 0, high = 0, mass = 0, moment = 0;
       for (let b = 0; b < 7; b++) {
+        mass += raw.bands[b];
+        moment += b * raw.bands[b];
         if (at === 0) state.bed[b] = raw.bands[b];
         state.bed[b] = follow(state.bed[b], raw.bands[b], dt, .22, .11);
         const burst = Math.max(0, raw.bands[b] - state.bed[b]);
@@ -167,6 +169,10 @@ export class RidgeMotionHistory {
       }
       state.lowBurst01 = follow(state.lowBurst01, low, dt, .045, .23);
       state.highBurst01 = follow(state.highBurst01, high, dt, .045, .23);
+      // A 450 ms centroid of the seven calibrated registers steers the
+      // sustained light. Keep this independent of fast onset envelopes.
+      const register = mass > 0 ? moment / (6 * mass) : .5;
+      state.register01 = follow(state.register01, register, dt, .45, .45);
       at = end;
     }
   }
@@ -228,7 +234,7 @@ export class RidgeMotionHistory {
     const gatedSources = raw.activity01 > 0 ? sources : freeze(Object.fromEntries(Object.entries(sources)
       .map(([id, s]) => [id, freeze({ ...s, activity: 0, pitchActivity: 0, pitch01: .5 })])));
     const sample = freeze({ generation: this.generation, pressureEnergy01, bassPressure01, rhythmAccent01, spaceFlash01: freeze(state.flashMs.map(ms => Math.max(0, 1 - (at - ms) / 300))), bands: freeze(state.bands), spaceLevels: freeze(state.levels), spaceDepths: freeze(state.depths),
-      lowBurst01: state.lowBurst01, highBurst01: state.highBurst01,
+      lowBurst01: state.lowBurst01, highBurst01: state.highBurst01, register01: state.register01,
       kickMs: kick.kickMs, kickAmp: kick.kickAmp, kick01: this.#kick01(at),
       activity01: raw.activity01, motionPresence01: state.motionPresence01,
       motionMelody: freeze({ activity: state.melodyActivity, pitch01: state.melodyActivity ? clamp01(state.melodyPitchWeight / state.melodyActivity) : .5 }), sources: gatedSources });
@@ -289,6 +295,7 @@ export function createRidgeMusicSampler({ primary, previous = null, handoffStart
       spaceLevels: freeze(b.spaceLevels.map((v, i) => lerp(a.spaceLevels[i], v))), spaceDepths: freeze(b.spaceDepths.map((v, i) => lerp(a.spaceDepths[i], v))),
       pressureEnergy01: lerp(a.pressureEnergy01, b.pressureEnergy01), bassPressure01: lerp(a.bassPressure01, b.bassPressure01),
       lowBurst01: lerp(a.lowBurst01, b.lowBurst01), highBurst01: lerp(a.highBurst01, b.highBurst01),
+      register01: lerp(a.register01, b.register01),
       motionPresence01: lerp(a.motionPresence01, b.motionPresence01),
       rhythmAccent01: lerp(a.rhythmAccent01, b.rhythmAccent01), activity01: lerp(a.activity01, b.activity01), kick01: lerp(a.kick01, b.kick01), kickAmp: lerp(a.kickAmp, b.kickAmp),
       kickMs: mix < 1 ? a.kickMs : b.kickMs, sources, sourceContributions });

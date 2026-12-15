@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../src/vendor/range/three-range.module.js';
 import { sceneUniforms } from '../src/world/alpine/TerrainMaterial.js';
-import { syncTerrainMusicLights } from '../src/world/alpine/TerrainMusicLight.js';
+import { syncTerrainMusicLights, terrainLightAt } from '../src/world/alpine/TerrainMusicLight.js';
 
 function landscape() {
   const eye = [0, 750, 0], target = [0, 370, -3000];
@@ -112,4 +112,71 @@ test('unavailable terrain, a silent frame or a passage transition clears the old
   assert.ok(lights(p, 0).flat().every(v => v === 0));
   p.data.groundAt = () => NaN;
   assert.ok(lights(p, 20000).flat().every(v => v === 0));
+});
+
+const body = { register01: .5, bassPressure01: .5, lowBurst01: 0, highBurst01: 0 };
+const stereo = (width, balance = 0) => ({ width: [width], balance: [balance] });
+
+test('width hands one bounded light from valley to shoulder to divide without pumping its master', () => {
+  const p = landscape();
+  const read = width => terrainLightAt(stereo(width), 3200, body, music);
+  const master = read(0).master;
+  assert.ok(master > .4 && master <= 1);
+  let prev = read(0);
+  for (let i = 0; i <= 100; i++) {
+    const terrainLight = read(i / 100);
+    const { valley, shoulder, crest } = terrainLight;
+    assert.ok(Math.min(valley, shoulder, crest) >= 0 && Math.abs(valley + shoulder + crest - 1) < 1e-12);
+    assert.equal(terrainLight.master, master);
+    assert.ok(valley <= prev.valley && crest >= prev.crest && Math.abs(shoulder - prev.shoulder) < .06);
+    const [cool, warm, wake] = lights(p, 3200, { terrainLight });
+    assert.equal(cool[3], crest * master);
+    assert.equal(warm[3], valley * master);
+    assert.equal(p.uniforms.uShoulderLight.value.w, shoulder * master);
+    assert.equal(wake[2], 0);
+    prev = terrainLight;
+  }
+  assert.equal(read(0).valley, 1);
+  assert.equal(read(.5).shoulder, 1);
+  assert.equal(read(1).crest, 1);
+  assert.equal(terrainLightAt(stereo(.5), 6400, body, music).master, 0);
+  assert.equal(terrainLightAt(stereo(.5), 3200, body, { atmosphere: 1 }).master, 0);
+});
+
+test('the two halves of the shoulder follow a surveyed spur, open with treble and recover after a seek', () => {
+  const p = landscape();
+  const at = (balance = 0, highBurst01 = 0) => {
+    const field = terrainLightAt(stereo(.5, balance), 3200, { ...body, highBurst01 }, music);
+    lights(p, 3200, { terrainLight: field });
+    return { spot: p.uniforms.uShoulderLight.value.toArray(), split: p.uniforms.uShoulderSplit.value.toArray() };
+  };
+  const centre = at(), left = at(-1), right = at(1);
+  assert.ok(centre.spot[3] > 0 && centre.spot[2] > 0);
+  assert.ok(p.data.groundAt(...centre.spot) > 580, 'the shoulder lies within the top tenth of the surveyed relief');
+  assert.ok(left.spot[0] < centre.spot[0] && centre.spot[0] < right.spot[0]);
+  assert.ok(Math.hypot(...at(0, 1).split) > Math.hypot(...centre.split));
+  assert.deepEqual(at(0, 1).spot, centre.spot);
+  lights(p, 30000, { effects: {} });
+  assert.equal(p.uniforms.uShoulderLight.value.w, 0);
+  assert.deepEqual(p.uniforms.uShoulderSplit.value.toArray(), [0, 0]);
+  assert.deepEqual(at(), centre);
+  // If a trace cannot be drawn, its share remains on surveyed ground.
+  p.terrainLights.shoulder = null;
+  const terrainLight = terrainLightAt(stereo(.5), 3200, body, music);
+  const [cool, warm] = lights(p, 3200, { terrainLight });
+  assert.equal(cool[3] + warm[3], terrainLight.master);
+  assert.equal(p.uniforms.uShoulderLight.value.w, 0);
+});
+
+test('mono routes by register and bass pressure, keeping exceptional electrical arrivals independent', () => {
+  const route = (register01, bassPressure01) => terrainLightAt(null, 3200, { ...body, register01, bassPressure01 }, music);
+  const low = route(0, 1), mid = route(.5, .5), high = route(1, 0);
+  assert.equal(low.valley, 1);
+  assert.equal(mid.shoulder, 1);
+  assert.equal(high.crest, 1);
+  const p = landscape();
+  const arrival = terrainLight => lights(p, 3200, { terrainLight, music: { landMoment01: .95 } })[2];
+  assert.ok(arrival(low)[2] > .9);
+  assert.deepEqual(arrival(low), arrival(mid));
+  assert.deepEqual(arrival(low), arrival(high));
 });
