@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as cache from '../src/audio/AnalysisCache.js';
 import * as limits from '../src/audio/loadLimits.js';
 import * as opening from '../src/audio/OpeningAnalysis.js';
+import { buildStereoField } from '../src/audio/StereoField.js';
 import { createAudioSelection } from '../src/audio/AudioSelection.js';
 import { ContinuousPlayback } from '../src/library/ContinuousPlayback.js';
 import { normalizeSourceMetadata } from '../src/audio/SourceMetadata.js';
@@ -22,7 +23,7 @@ const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const loadSource = main.slice(main.indexOf('async function resolveLyricsForAudio('), main.indexOf('\nfunction handleFile('));
 const { harness } = vm.runInNewContext(fixtureSource.slice(fixtureSource.indexOf('const element ='),
   fixtureSource.indexOf('\ntest(')) + '\n({ harness })', {
-  vm, assert, cache, opening, ...limits, loadSource, fingerprintBuffer, GrooveFingerprint,
+  vm, assert, cache, opening, buildStereoField, ...limits, loadSource, fingerprintBuffer, GrooveFingerprint,
   createAudioSelection, ContinuousPlayback, normalizeSourceMetadata, sessionIdentity,
   ensureRidgeMusicSession, upgradeRidgeMusicSession, AbortController, URLSearchParams, console,
 });

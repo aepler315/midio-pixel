@@ -377,7 +377,9 @@ export const SCENE_FRAG = /* glsl */`
   // Material pack (MaterialPackage.js): data textures and scales.
   uniform sampler2D tRock;      uniform float sRock;
   uniform sampler2D tRockNear;  uniform float sRockNear;
-  uniform sampler2D tCanopy;    uniform float sCanopy;
+  // The cache uses the canopy scale as an origin. The terrain fragment
+  // never samples the canopy texture. Leave that sampler slot free.
+  uniform float sCanopy;
   uniform sampler2D tSnow;      uniform float sSnow;
   uniform sampler2D tSoil;      uniform float sSoil;
   #ifdef INLAND_RIVERBED
@@ -389,7 +391,8 @@ export const SCENE_FRAG = /* glsl */`
   uniform vec3 pForestNear; uniform vec3 pForestFar; uniform vec3 pMoss; uniform vec3 pSnow; uniform vec3 pSnowShade;
   uniform vec3 pWater; uniform vec3 pWaterDeep; uniform vec3 pLichen;
   uniform float rSnowline; uniform float rSnowFull; uniform float rSnowMaxSlope; uniform float rTreeline;
-  uniform float rForestMaxSlope; uniform float rForestDensity; uniform float rMoss; uniform float rStrata;
+  uniform float rForestMaxSlope; uniform float rForestDensity;
+  uniform vec2 rMossStrata;
   uniform float rForestFloor;
   uniform vec4 uFarForest; // handoff start/end, tree scale, rung + 8 for tour cap
   uniform uint uForestSeed;
@@ -976,12 +979,12 @@ export const SCENE_FRAG = /* glsl */`
       vec3 ground = mix(pMeadow, pSoil, smoothstep(18.0, 34.0, slopeDeg));
       // Drainage moss only where water actually runs: on filled flats the
       // D8 flow routing is an artefact of straight diagonal channels.
-      ground = mix(ground, pMoss, rMoss * smoothstep(0.35, 0.75, flowN) * smoothstep(1.5, 5.0, slopeDeg) * (1.0 - rockMask));
+      ground = mix(ground, pMoss, rMossStrata.x * smoothstep(0.35, 0.75, flowN) * smoothstep(1.5, 5.0, slopeDeg) * (1.0 - rockMask));
       #ifdef INLAND_RIVER
       ground = mix(ground, pMoss, drainage * .22 * (1.0 - rockMask));
       #endif
       vec3 rockCol = mix(pRockShade, pRockLit, clamp(rh * 1.2 - 0.1 + curv * -0.25, 0.0, 1.0));
-      rockCol = mix(rockCol, pRockWarm, rStrata * smoothstep(0.55, 0.9, macro2.h));
+      rockCol = mix(rockCol, pRockWarm, rMossStrata.y * smoothstep(0.55, 0.9, macro2.h));
       rockCol = mix(rockCol, pLichen, 0.25 * (1.0 - rockMask) );
       // Water streaks: drainage darkens steep rock below where it gathers.
       rockCol *= 1.0 - 0.45 * smoothstep(0.25, 0.6, flowN) * smoothstep(35.0, 55.0, slopeDeg);
@@ -1575,6 +1578,8 @@ export function sceneUniforms(THREE, base) {
     uSummitLight: { value: new THREE.Vector4(0, 0, 0, 0) },
     uCrestLight: { value: new THREE.Vector4(0, 0, 0, 0) },
     uValleyLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uShoulderLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uShoulderSplit: { value: new THREE.Vector2(0, 0) },
     uCrestWake: { value: new THREE.Vector4(0, 0, 0, 0) },
     uSummitFalloff: { value: new THREE.Vector3() },
     uCinematic: { value: new THREE.Vector4(0, 1, .5, .18) },
@@ -1596,7 +1601,7 @@ export function sceneUniforms(THREE, base) {
     pSnowShade: { value: new THREE.Color() }, pWater: { value: new THREE.Color() }, pWaterDeep: { value: new THREE.Color() },
     pLichen: { value: new THREE.Color() },
     rSnowline: { value: 2000 }, rSnowFull: { value: 2400 }, rSnowMaxSlope: { value: 50 }, rTreeline: { value: 1700 },
-    rForestMaxSlope: { value: 38 }, rForestDensity: { value: 0.8 }, rMoss: { value: 0.5 }, rStrata: { value: 0.2 },
+    rForestMaxSlope: { value: 38 }, rForestDensity: { value: 0.8 }, rMossStrata: { value: [0.5, 0.2] },
     rForestFloor: { value: RULE_DEFAULTS.forestFloorM },
     rWaterSkyMix: { value: RULE_DEFAULTS.waterSkyMix }, rWaterGlintGain: { value: RULE_DEFAULTS.waterGlintGain },
   };
@@ -1608,7 +1613,7 @@ const PALETTE_UNIFORM = { rockLit: 'pRockLit', rockShade: 'pRockShade', rockWarm
   forestNear: 'pForestNear', forestFar: 'pForestFar', moss: 'pMoss', snow: 'pSnow', snowShade: 'pSnowShade',
   water: 'pWater', waterDeep: 'pWaterDeep', lichen: 'pLichen' };
 const RULE_UNIFORM = { snowlineM: 'rSnowline', snowFullM: 'rSnowFull', snowMaxSlopeDeg: 'rSnowMaxSlope', treelineM: 'rTreeline',
-  forestMaxSlopeDeg: 'rForestMaxSlope', forestDensity: 'rForestDensity', moss: 'rMoss', strata: 'rStrata',
+  forestMaxSlopeDeg: 'rForestMaxSlope', forestDensity: 'rForestDensity',
   forestFloorM: 'rForestFloor', waterSkyMix: 'rWaterSkyMix', waterGlintGain: 'rWaterGlintGain' };
 
 /** Set a THREE.Color to the linear value of an sRGB hex, exactly once.
@@ -1657,6 +1662,7 @@ export function applyMaterial(uniforms, pack, textures, ruleOverrides = {}) {
   }
   for (const [k, u] of Object.entries(PALETTE_UNIFORM)) setLinearFromHex(uniforms[u].value, pack.manifest.palette[k]);
   for (const [k, u] of Object.entries(RULE_UNIFORM)) uniforms[u].value = rules[k] ?? RULE_DEFAULTS[k];
+  uniforms.rMossStrata.value = [rules.moss, rules.strata];
   uniforms.uHasMaterial.value = 1;
 }
 

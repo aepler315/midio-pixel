@@ -66,8 +66,11 @@ test('optional pack rules reach the shader as their defaults when a pack omits t
   applyMaterial(uniforms, { manifest: read('wet-conifer.json') }, { roles: {} });
   assert.equal(uniforms.rForestFloor.value, RULE_DEFAULTS.forestFloorM);
   // A later pack's value, then a pack without it again: no stale carry-over.
-  applyMaterial(uniforms, { manifest: read('steppe.json') }, { roles: {} });
+  applyMaterial(uniforms, { manifest: read('steppe.json') }, { roles: {} }, { moss: .4, strata: .9 });
+  assert.deepEqual(uniforms.rMossStrata.value, [.4, .9]);
   assert.equal(uniforms.rForestFloor.value, read('steppe.json').rules.forestFloorM);
   applyMaterial(uniforms, { manifest: read('icefield.json') }, { roles: {} });
+  const { moss, strata } = read('icefield.json').rules;
+  assert.deepEqual(uniforms.rMossStrata.value, [moss, strata]);
   assert.equal(uniforms.rForestFloor.value, RULE_DEFAULTS.forestFloorM);
 });

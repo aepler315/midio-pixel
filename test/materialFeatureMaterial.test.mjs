@@ -62,8 +62,12 @@ test('the cache composes with mobile pixel and river materials without extra sam
     assert.deepEqual(samplerNames(bedBlock), ['tPebbles']);
     assert.equal(material.defines.INLAND_RIVERBED, undefined);
     const names = samplerNames(SCENE_FRAG.replace(bankBlock, '').replace(bedBlock, ''));
-    assert.equal(names.length, 13);
-    assert.equal(new Set(names).size, 13);
+    // The cache uses sCanopy as its second origin coordinate. Its texture
+    // is not sampled here. Check exactly which twelve samplers remain.
+    assert.deepEqual(names.sort(), [
+      'tRock', 'tRockNear', 'tSnow', 'tSoil', 'uBackdrop', 'uHorizon',
+      'uLandHierarchy', 'uMirror', 'uMistFlow', 'uOpeningCoverage', 'uReceiver', 'uSurface',
+    ]);
   } finally { material.dispose(); target.dispose(); }
 });
 

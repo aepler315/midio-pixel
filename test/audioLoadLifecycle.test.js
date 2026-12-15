@@ -12,6 +12,7 @@ import { GrooveFingerprint } from '../src/sim/GrooveFingerprint.js';
 import { ensureRidgeMusicSession, upgradeRidgeMusicSession } from '../src/world/RidgeMotionHistory.js';
 import { EnergyCurves } from '../src/audio/EnergyCurves.js';
 import * as opening from '../src/audio/OpeningAnalysis.js';
+import { buildStereoField } from '../src/audio/StereoField.js';
 import {
   AUDIO_LOAD_LIMITS, accumulateDecodedAudioBytes, accumulateDecodedByteLength, decodedAudioByteLength,
   accumulateEncodedAudioBytes, audioAbortError, validateAudioFiles, validateDecodedAudioBuffer, validateDecodedByteLength,
@@ -31,7 +32,7 @@ function harness() {
   const encoded = new ArrayBuffer(1024);
   const keys = [], errors = [];
   const context = vm.createContext({
-    ...cache, fingerprintBuffer, GrooveFingerprint, ...opening, ensureRidgeMusicSession, upgradeRidgeMusicSession,
+    ...cache, fingerprintBuffer, GrooveFingerprint, ...opening, buildStereoField, ensureRidgeMusicSession, upgradeRidgeMusicSession,
     running: false, sim: null, lastTimelineData: null, bulkExportArmed: false,
     fingerprintBufferOffThread: async (buffer) => fingerprintBuffer(buffer),
     readBulkExportFromUrl: () => null, rangeListening: false, fullAnalysisPending: null, adoptWholeSongIdentity() {},
@@ -176,9 +177,27 @@ test('phase-sensitive analysis never shares a cache entry with an in-phase recor
     'cached stereo width depends on phase');
 });
 
+test('a restored recording derives its stereo field from this file and a mono replacement clears it', async () => {
+  const { context, load } = harness();
+  const mono = recording(), signal = mono.getChannelData(0), zero = new Float32Array(mono.length);
+  const stereo = side => ({ ...mono, numberOfChannels: 2, getChannelData: c => c === side ? signal : zero });
+  let offered;
+  context.offerWorldsThenStart = data => { offered = data; };
+  for (const side of [0, 1]) {
+    context.audioEngine.decodeFile = async () => stereo(side);
+    await load();
+    assert.ok(offered.fromBundle);
+    assert.ok(offered.stereoField.balance.at(-1) * (side ? 1 : -1) > .95);
+  }
+  context.audioEngine.decodeFile = async () => mono;
+  await load();
+  assert.equal(offered.stereoField, null);
+});
+
 test('long audio exposes a whole-recording overview while full analysis is pending and after adoption', async () => {
   const { context, load } = harness();
   const buffer = recording();
+  buffer.numberOfChannels = 2;
   buffer.duration = 744.573;
   context.audioEngine.decodeFile = async () => buffer;
   context.sliceAudioBuffer = () => ({ ...buffer, duration: 15 });
@@ -196,10 +215,13 @@ test('long audio exposes a whole-recording overview while full analysis is pendi
   assert.equal(offered.opening.analyzedMs, 15000);
   assert.ok(offered.audioOverview[200] > 0);
   const overview = offered.audioOverview;
+  const field = offered.stereoField;
+  assert.ok(field);
   finish({ durationMs: 744573, timeline: [{ tMs: 600000 }], barGrid: [] });
   await context.fullAnalysisPending;
   assert.equal(offered.opening, undefined);
   assert.equal(offered.audioOverview, overview);
+  assert.equal(offered.stereoField, field);
   assert.equal(offered.timeline[0].tMs, 600000);
 });
 

@@ -1,4 +1,5 @@
 import { landscapeScoreFor } from './LandscapeScore.js';
+import { terrainLightAt } from './TerrainMusicLight.js';
 import { LAND_MAX_DISPLACEMENT_M, LAND_WAVE_K } from './LandMotionLimits.js';
 import { NEUTRAL_LENS } from '../../render/CameraLens.js';
 import { stormAt } from './RangeStorm.js';
@@ -561,6 +562,7 @@ export function buildRangeFrame({
     userCamera: sim.userCameraEnabled ? rangeUserCamera.sample() : null,
     scenicViewport, groundViewport,
     light: lightState, music: land, effects, ridges, narrative, groundBars, emitters,
+    terrainLight: mgr.terrainPreview ? null : terrainLightAt(sim.stereoField, timeMs, ridgeSample, effects),
     // The song's mood as one hue for the frame (MoodScore.js), at heard time.
     mood: mgr.terrainPreview ? null : sampleMood(mgr, { energyCurves: mgr.energyCurves,
       tonalityTimeline: sim.vibe?.tonalityTimeline || null,

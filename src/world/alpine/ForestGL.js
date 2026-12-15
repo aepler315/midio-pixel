@@ -601,6 +601,8 @@ export function createForest(THREE, placed, uniforms, { partitioned = true, fore
     uSummitLight: uniforms.uSummitLight || { value: new THREE.Vector4(0, 0, 0, 0) },
     uCrestLight: uniforms.uCrestLight || { value: new THREE.Vector4(0, 0, 0, 0) },
     uValleyLight: uniforms.uValleyLight || { value: new THREE.Vector4(0, 0, 0, 0) },
+    uShoulderLight: uniforms.uShoulderLight || { value: new THREE.Vector4(0, 0, 0, 0) },
+    uShoulderSplit: uniforms.uShoulderSplit || { value: new THREE.Vector2(0, 0) },
     uSummitFalloff: uniforms.uSummitFalloff || { value: new THREE.Vector3() },
     uCinematic: uniforms.uCinematic || { value: new THREE.Vector4(0, 1, .5, .18) },
     uCinematicAir: uniforms.uCinematicAir || { value: new THREE.Vector4(1, 1, 0, 0) },
