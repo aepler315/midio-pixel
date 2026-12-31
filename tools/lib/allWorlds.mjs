@@ -5,6 +5,7 @@
 // v2 itself is covered by tools/range-scene-smoke.mjs on the export clock.
 export function withLegacyRange(url) {
   const u = new URL(url);
+  u.searchParams.set('songVisualization', 'off');
   u.searchParams.set('rangeRenderer', 'legacy');
   return u.href;
 }

@@ -153,7 +153,8 @@ async function exerciseRoute(browser, url, audioPath, row, timeoutMs, outDir, co
         await page.goto(url + '/');
         await page.evaluate(() => localStorage.setItem('range-tour', 'tetons'));
       }
-      await page.goto(url + (row.id === 'tour-selected' ? '/?rangeTour=tetons' : '/'));
+      // These checks exercise the optional WebGL landscape and its tours.
+      await page.goto(url + '/?songVisualization=off' + (row.id === 'tour-selected' ? '&rangeTour=tetons' : ''));
       await page.locator('#titleSettings').evaluate(node => { node.open = true; });
       const lyrics = page.locator('#lyricGroundingBtn');
       if (await lyrics.getAttribute('aria-pressed') === 'true') await lyrics.click();

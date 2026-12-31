@@ -1,5 +1,14 @@
 # Visual contract
 
+Pixel Valley is the default. Keep one 2D grid from sky through foreground.
+Snow and reflected highlights can react to attacks. The mountain outline
+changes gradually with the song, and the nearest trees pass faster than the
+skyline. A strong repeated passage should light the same recognizable peak
+at two horizontal positions when both sightings fit on screen. Check the
+opening hand-off, seeks, and a fixed-grid export against the recording.
+
+## Landscape (3D)
+
 Current implementation evidence: `DisplayProfile`, `PixelRenderPolicy`,
 `PresentingRenderer`, `LandRise`, `LandRiseCamera`, `LandscapeScore`, `RangeQuality`
 and `RangeAtmosphere`. See [the wilderness guide](wilderness.md) for scene references.

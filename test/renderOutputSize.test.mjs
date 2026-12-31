@@ -224,11 +224,17 @@ test('Songprint 2D hides geographic and pixel details, preserving Landscape HUD 
     document: { getElementById: () => null }, navigator: { userAgent: 'Desktop' },
     rangeCaptionDetailsEl: {}, captionAt: () => ({ caption }), setCaptionDetails(_details, value) { shownCaption = value; },
   });
-  vm.runInContext(source('syncDetailControls') + '\n' + source('syncCaptionDetails'), context);
+  vm.runInContext(source('usesFlatScene') + '\n' + source('syncDetailControls') + '\n' + source('syncCaptionDetails'), context);
   context.syncDetailControls(); context.syncCaptionDetails();
   assert.ok(hidden.has('hidden'));
   assert.equal(shownCaption, null);
   assert.equal(attributes.get('aria-label'), 'Save the current frame as a PNG');
+
+  context.lastTimelineData = { songVisualization: 'pixel2d' };
+  context.syncDetailControls(); context.syncCaptionDetails();
+  assert.equal(shownCaption, null);
+  assert.equal(hidden.has('hidden'), false);
+  assert.equal(attributes.get('aria-label'), 'Save snapshots at every detail level');
 
   context.lastTimelineData = { songVisualization: 'off' };
   context.syncDetailControls(); context.syncCaptionDetails();

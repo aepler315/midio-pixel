@@ -119,7 +119,7 @@ test('timeline rebuild carries only the live level and starts a fresh timing rec
     ['new presentation', { previousPresentation: {} }, 1],
     ['fresh start', { keepPerfLevel: false }, 1],
     ['export', { exportMode: true }, 2],
-    ['decoded 2D track', { songprint2D: true, playBuffer }, 4, playBuffer.length / playBuffer.sampleRate * 1000],
+    ['decoded 2D track', { flatScene: true, playBuffer }, 4, playBuffer.length / playBuffer.sampleRate * 1000],
   ]) {
     const governor = new PerfGovernor({ startLevel: 4 });
     governor.sample(16, 100, { workMs: 8 });
@@ -129,7 +129,7 @@ test('timeline rebuild carries only the live level and starts a fresh timing rec
       previousPresentation: presentation, rangePresentation: presentation,
       exportMode: false, exportQualityLevel: 2, perfStartLevel: 1, fixturePerfLevel: null,
       renderQualityLevel: () => 0, generalQuality: 'auto', effectivePresentation: () => ({ quality: 'auto' }),
-      preservePause: false, keepAudio: false, startAtMs: 0, songprint2D: false, playBuffer: null,
+      preservePause: false, keepAudio: false, startAtMs: 0, flatScene: false, playBuffer: null,
       conductor: { load(data) { this.durationMs = data.durationMs; } },
       resolveDurationMs: (_, duration) => duration, getWorld: () => null,
       ensureRidgeMusicSession() {}, retainPerformanceScene() {}, stopTimeline() {}, fitCanvas() {},

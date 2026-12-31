@@ -16,7 +16,7 @@ function productionSource(name) {
 }
 function production(name, bindings) {
   const context = vm.createContext({ videoExportSession: { busy: false, cancel() {} }, syncCameraStudio() {}, ...bindings });
-  vm.runInContext(productionSource(name), context);
+  vm.runInContext(productionSource('usesFlatScene') + productionSource(name), context);
   return context;
 }
 const element = () => ({ classList: { add() {}, remove() {} }, textContent: '' });
@@ -169,7 +169,7 @@ test('a synchronous timeline failure settles an automatic world selection after 
     getCustomWorld: () => null, setCustomWorld() {}, clearCustomWorld() {}, console: { warn() {} },
   });
   vm.runInContext(productionSource('confirmWorld'), context);
-  vm.runInContext(productionSource('playSelectedWorld'), context);
+  vm.runInContext(productionSource('usesFlatScene') + productionSource('playSelectedWorld'), context);
   context.playSelectedWorld('range');
   assert.equal(context.pendingWorldStart, null);
   assert.equal(starts, 1);

@@ -706,6 +706,9 @@ let bulkExportSize = null;
 let fittedPerfLevel = 0;
 let bulkPresentation = null;
 let titlePresentation = null;
+function usesFlatScene(mode) {
+  return mode === 'pixel2d' || mode === 'songprint2d';
+}
 function effectivePresentation() {
   const requested = bulkPresentation || presentation;
   const songVisualization = bulkPresentation?.songVisualization ?? lastTimelineData?.songVisualization ?? 'off';
@@ -715,6 +718,7 @@ function effectivePresentation() {
   const buildPixelDetail = !!requested.buildPixelDetail && !bulkExportSize && !voxelRangePilot;
   // All scene layers and captions finish on one raster, including captures.
   return { ...requested, buildPixelDetail, rangePipeline: 'native',
+    ...(songVisualization === 'pixel2d' ? { pixelated: true, cinematicPixel: false } : {}),
     songVisualization,
     ...(buildPixelDetail && requested.scaling === 'integer' ? { scaling: 'fit' } : {}),
     ...(!bulkExportSize && typeof document !== 'undefined' && isFullscreen() ? { scaling: 'cover' } : {}) };
@@ -786,7 +790,7 @@ function fitCanvas() {
   const worldKind = sim?.biomes?.world?.kind
     || getWorld(lastTimelineData?.worldId || lastWorldId || DEFAULT_WORLD_ID)?.kind;
   const songprint2D = active.songVisualization === 'songprint2d';
-  const hybrid = songprint2D || (worldKind === 'alpine' && !!rangePresentation?.enabled);
+  const hybrid = songprint2D || active.songVisualization === 'pixel2d' || (worldKind === 'alpine' && !!rangePresentation?.enabled);
   const box = canvas.getBoundingClientRect();
   // The governor reduces scene resolution before the nearest-neighbour blit.
   fittedPerfLevel = perfGovernor?.level ?? 0;
@@ -1550,7 +1554,7 @@ function offerWorldsThenStart(data, extra = {}) {
       lyricSections: landscapePrint?.timeline && !lyricsDisabled ? terrainLyricSections(data) : null,
     });
     let terrainReady;
-    if (data.songVisualization === 'songprint2d') terrainReady = Promise.resolve(null);
+    if (usesFlatScene(data.songVisualization)) terrainReady = Promise.resolve(null);
     else if (landscapePrint?.timeline && !lyricsDisabled && extra.lyricsReady && !extra.lyricsReady.settled) {
       pendingForRange.waitedForTerrainLyrics = true;
       const lyricWait = exporting ? extra.lyricsReady : Promise.race([
@@ -1573,7 +1577,7 @@ function offerWorldsThenStart(data, extra = {}) {
     // export waits for every biome, so its frames never depend on load timing.
     const mine = pendingWorldStart, worldId = extra.continuationWorldId || DEFAULT_WORLD_ID;
     const ready = mine.terrainReady.then((t) => (exporting && t?.whenAll ? t.whenAll.then(() => t) : t));
-    if (landscapePrint && !exporting) trackReturningRange(data, terrainToken, mine.terrainReady);
+    if (landscapePrint && !exporting && !usesFlatScene(data.songVisualization)) trackReturningRange(data, terrainToken, mine.terrainReady);
     const terrainBudget = (landscapePrint?.timeline ? IDENTITY_TERRAIN_GIVE_UP_MS : BIOME_WAIT_MS) + (mine.waitedForTerrainLyrics ? LYRICS_START_WAIT_MS : 0);
     const terrainWait = exporting ? ready : Promise.race([ready, new Promise((r) => setTimeout(r, terrainBudget))]);
     // A provisional look is held back briefly for the whole song: preparing
@@ -1629,7 +1633,7 @@ function playSelectedWorld(baseWorldId) {
   baseWorldId = resolveWorldId(baseWorldId);
   const baseWorld = listWorlds().find((world) => world.id === baseWorldId);
   if (!baseWorld) return;
-  ensureLandscapePresentation();
+  if (!usesFlatScene(pendingWorldStart?.data.songVisualization)) ensureLandscapePresentation();
 
   try {
     const pending = pendingWorldStart;
@@ -1904,7 +1908,7 @@ function applyRangeCaptions(timelineData, exportMode) {
   syncCaptionDetails();
 }
 function syncCaptionDetails() {
-  if (lastTimelineData?.songVisualization === 'songprint2d') {
+  if (usesFlatScene(lastTimelineData?.songVisualization)) {
     setCaptionDetails(rangeCaptionDetailsEl, null);
     return;
   }
@@ -1927,7 +1931,7 @@ function startTimeline(timelineData, extra = {}) {
     exportMode: exportModeFlag = false, exportSize = null, keepAudio = false, keepPerfLevel = false,
   } = extra;
   timelineData.songVisualization ??= settings.get('songVisualization');
-  const songprint2D = (extra.exportPresentation?.songVisualization ?? timelineData.songVisualization) === 'songprint2d';
+  const flatScene = usesFlatScene(extra.exportPresentation?.songVisualization ?? timelineData.songVisualization);
   const previousPresentation = rangePresentation;
   lastStartExtra = { ...extra, automaticTicket: undefined, continuationWorldId: undefined, onAutomaticStart: undefined,
     cameraSchedule: undefined, cameraTourMode: undefined, cameraStudioSettings: undefined, cameraRunIntent: undefined, exportMode: false, exportSize: null, exportTerrain: undefined, exportPresentation: undefined, exportQualityLevel: undefined, beforePlayback: undefined, chapterState: null, keepAudio: false, keepPerfLevel: false, startAtMs: 0, startAtWallMs: 0, keepUserCamera: false, heardTours: undefined };
@@ -1941,7 +1945,7 @@ function startTimeline(timelineData, extra = {}) {
     songprintAtmosphere: timelineData.songprintAtmosphere === true,
     songVisualization: timelineData.songVisualization,
   });
-  if (songprint2D) {
+  if (flatScene) {
     rangePresentation?.dispose();
     rangePresentation = null;
   } else ensureLandscapePresentation();
@@ -2006,8 +2010,8 @@ function startTimeline(timelineData, extra = {}) {
   // that switch song type clear it themselves — wiping it here made
   // "New seed" / "Replay seed" start a silent level after any audio drop.
   // An uploaded file's final analysis stops at an envelope-frame boundary.
-  // Time the 2D sweep and its seek bar to the actual decoded sample count.
-  const mediaMs = songprint2D && playBuffer ? playBuffer.length / playBuffer.sampleRate * 1000 : 0;
+  // Time the 2D scenes and seek bar to the actual decoded sample count.
+  const mediaMs = flatScene && playBuffer ? playBuffer.length / playBuffer.sampleRate * 1000 : 0;
   conductor.load(mediaMs > 0 ? { ...timelineData, durationMs: mediaMs } : timelineData);
   // Starting part-way in (a recognised song already playing in the room):
   // move the dispatch cursors with the clock, or the first frame fires every
@@ -2074,12 +2078,13 @@ function startTimeline(timelineData, extra = {}) {
       // the bundled Tetons, and uses real terrain only in alpine-kind worlds.
       terrainProfiles: songTerrain?.profiles || null,
       songTerrain: songTerrain || null,
-      prewarmScenery: !songprint2D,
+      prewarmScenery: !flatScene,
       // Live seeks keep the moments the full print became available. Exports
       // have the full print from frame zero, including on their first draw.
       songprintAdmittedMs: exportMode && !heardApproach ? 0 : timelineData.songprintAdmittedMs ?? 0,
       songprintAtmosphere: timelineData.songprintAtmosphere === true,
-      songprintWeatherPrint: timelineData.songIdentity?.songprint ?? null,
+      songprintWeatherPrint: timelineData.songVisualization === 'pixel2d' && timelineData.songprintLandscapeEnabled === false
+        ? null : timelineData.songIdentity?.songprint ?? null,
       songprintWeatherAdmittedMs: exportMode ? 0 : timelineData.songprintWeatherAdmittedMs ?? 0,
       residency: sharedResidency(),
       chapterState: heardApproach ? { ...chapterState, landscapeHistory: joinedHistory } : chapterState,
@@ -2096,6 +2101,10 @@ function startTimeline(timelineData, extra = {}) {
     intent: extra.cameraRunIntent || 'fresh', requestedMultiplier: requestedRailPace, tours: heardTours });
   activeCameraSchedule = null;
   sim.audioOverview = timelineData.audioOverview || null;
+  if (timelineData.songVisualization === 'pixel2d') {
+    sim.biomes.valleyDefaultSeed = timelineData.songIdentity?.seed;
+    if (!exportMode) sim.biomes.valleyOpeningSeed = timelineData.provisionalSeed;
+  }
   sim.stereoField = timelineData.stereoField || null;
   // Each highlight frame records the run and look that drew it, so the
   // COMPLETE panel can draw it again at 4K (ReelExport.js). An export's own
@@ -2124,7 +2133,7 @@ function startTimeline(timelineData, extra = {}) {
   // The listener's zoom (scroll wheel, pinch) is live-only: exports and
   // captures draw the authored camera. A new song starts unzoomed; a seek
   // or a mid-song rebuild keeps the zoom where it is.
-  sim.userCameraEnabled = !captureMode && !songprint2D;
+  sim.userCameraEnabled = !captureMode && !flatScene;
   sim.cameraStudioSettings = normalizeCameraStudioSettings(extra.cameraStudioSettings ?? cameraStudioSettings);
   // Seeks (to 0 too) and the mid-song full-analysis rebuild say so with
   // keepUserCamera; a new song or a replay starts unzoomed.
@@ -2173,7 +2182,7 @@ function startTimeline(timelineData, extra = {}) {
   voxelRange?.setSong(loadGen, sim, extra.chapterState?.committedThroughMs ?? startAtMs);
   rendererMode = resolveRendererMode();
   paramBus.rendererMode = rendererMode;
-  renderer = createPresentingRenderer({ canvas, mode: songprint2D ? 'canvas' : rendererMode, presentation: effectivePresentation(),
+  renderer = createPresentingRenderer({ canvas, mode: flatScene ? 'canvas' : rendererMode, presentation: effectivePresentation(),
     residency: sharedResidency(), voxelRange });
   if (rangePresentation) {
     rangePresentation.setSong({ terrain: songTerrain || null, mgr: sim.biomes, generation: loadGen, exportMode,
@@ -2265,7 +2274,7 @@ function startTimeline(timelineData, extra = {}) {
   // first frame), so strips for biomes Range v2 covers are adopted as
   // evictable fallback from the start.
   if (rangePresentation?.enabled && sim.biomes) sim.biomes.rangePresentation = rangePresentation;
-  try { if (!songprint2D && !rangePresentation?.tourMode) sim.biomes.preparePlaybackStrips(); }
+  try { if (!flatScene && !rangePresentation?.tourMode) sim.biomes.preparePlaybackStrips(); }
   catch (err) { console.warn('[strip prepare]', err); }
   running = true;
   syncKeepAwake();
@@ -4034,7 +4043,7 @@ function adoptWholeSongIdentity(data) {
     offerWorldsThenStart(data, extra);
     return null;
   }
-  if (data.songVisualization === 'songprint2d') {
+  if (usesFlatScene(data.songVisualization)) {
     commitWholeSongIdentity(data, identity);
     return null;
   }

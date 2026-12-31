@@ -471,12 +471,12 @@ export const SETTINGS = Object.freeze([
   {
     id: 'songprintLandscape', url: 'songprintLandscape', section: 'landscape', tier: 'basic', maturity: 'experimental', controlId: 'songprintLandscape',
     label: 'Returning summits', type: 'enum', default: 'on',
-    description: 'Use the Songprint to choose surveyed summits and shape their watershed. Follow tributaries through rock narrows, rapids, sediment bars and islands. Music-timed tours fly the valleys and cross passes at musical transitions.',
+    description: 'Use the song to choose measured peaks. In Pixel Valley, recurring passages can light the same summit twice. In 3D, the music shapes a watershed and a flight through it.',
     urlNote: '`0` or `off` disables it for the next song.',
     options: [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }],
     parseUrl: raw => raw === '1' || raw === 'on' ? ok('on') : raw === '0' || raw === 'off' ? ok('off') : bad('expected 1, on, 0 or off', 'off'),
     formatUrl: v => v === 'on' ? '1' : '0',
-    persist: 'saved', storage: unified('songprintLandscape'), lifecycle: 'next-song', requires: [V2_ONLY],
+    persist: 'saved', storage: unified('songprintLandscape'), lifecycle: 'next-song',
   },
   {
     id: 'songprintAtmosphere', url: 'songprintAtmosphere', section: 'landscape', tier: 'basic', maturity: 'experimental', controlId: 'songprintAtmosphere',
@@ -576,9 +576,10 @@ export const SETTINGS = Object.freeze([
   },
   {
     id: 'songVisualization', url: 'songVisualization', section: 'appearance', group: 'Visualization', tier: 'basic', maturity: 'experimental',
-    label: 'Song visualization', type: 'enum', default: 'off',
-    description: 'Choose Landscape or scan a song’s harmonic print into moving ink. Playback and video export use the chosen visualization.',
-    options: [{ value: 'off', label: 'Landscape' }, { value: 'songprint2d', label: 'Songprint 2D' }],
+    label: 'Song visualization', type: 'enum', default: 'pixel2d',
+    description: 'Scroll past pixel mountains and mirrored forests, fly through a 3D landscape or follow the harmonic print in ink. The selection applies to the next song and its video export.',
+    options: [{ value: 'pixel2d', label: 'Pixel Valley (2D)' }, { value: 'off', label: 'Landscape (3D)' },
+      { value: 'songprint2d', label: 'Songprint 2D' }],
     persist: 'saved', storage: unified('songVisualization'), lifecycle: 'next-song',
   },
   {
