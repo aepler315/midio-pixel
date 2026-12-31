@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SettingsStore } from '../src/config/appSettings.js';
 import { planPixelValley, valleyRise } from '../src/world/PixelValley.js';
-import { PixelValley } from '../src/render/PixelValley.js';
+import { paintValley, PixelValley } from '../src/render/PixelValley.js';
 import { GraphicsResidency } from '../src/render/GraphicsResidency.js';
 import { createPresentingRenderer } from '../src/render/PresentingRenderer.js';
 
@@ -103,4 +103,25 @@ test('denied image memory falls back without creating an untracked raster', () =
   assert.equal(out.getContext().frame, undefined);
   assert.equal(res.usedBytes, 0);
   view.dispose();
+});
+
+for (const s of [1, 2]) test(`the sun-facing shoulder stays brighter across the summit at ${320 * s}px`, () => {
+  const w = 320 * s, buf = new Uint32Array(w * 180 * s);
+  const outline = Array.from({ length: 16 }, (_, i) => Math.max(0, 255 - 48 * Math.abs(i - 8)));
+  const plan = { identity: 71, horizon: outline, visible: () => [
+    { x: 210, scan: { id: 'summit', outline }, glint: 0 },
+  ] };
+  paintValley(buf, w, 180 * s, plan, 0, 0, { attack: 0, treble: 0, sustained: 0, bass: 0 });
+  function meanRed(side) {
+    let total = 0;
+    for (let y = 70 * s; y < 85 * s; y++) {
+      for (let dx = 4 * s; dx < 18 * s; dx++) {
+        total += buf[y * w + 210 * s + side * dx] & 255;
+      }
+    }
+    return total / (15 * 14 * s * s);
+  }
+  // The sun is on the left. With the old projection both sides sampled
+  // the opposite slope below the summit, washing out the warm/cool split.
+  assert.ok(meanRed(-1) - meanRed(1) > 90);
 });

@@ -112,27 +112,35 @@ function mountains(scene) {
     const limit = Math.ceil(half * s), ridge = new Float32Array(2 * limit + 1);
     for (let j = -limit; j <= limit; j++) ridge[limit + j] = height(j / s);
     const slopes = new Float32Array(2 * limit + 1);
+    const near = round(s * 3), far = round(s * 14);
     for (let j = 0; j < slopes.length; j++) {
-      const a = ridge[Math.max(0, j - round(s * 3))], b = ridge[Math.min(2 * limit, j + round(s * 3))];
-      slopes[j] = Math.max(-5, Math.min(5, (a - b) * .73)) * light
-        + (noise((j - limit) / s * .21, n) - .5) * 13;
+      const u = (j - limit) / s;
+      const local = ridge[Math.max(0, j - near)] - ridge[Math.min(2 * limit, j + near)];
+      const shoulder = ridge[Math.max(0, j - far)] - ridge[Math.min(2 * limit, j + far)];
+      slopes[j] = Math.max(-6, Math.min(6, shoulder * .21 + local * .45)) * light
+        + (noise(u * .13, n) - .5) * 6 - 1;
     }
     for (let dx = Math.max(-limit, -cx); dx < Math.min(limit, w - cx); dx++) {
       const h = ridge[dx + limit], top = round((base - h) * s);
       if (h < 2) continue;
       const u = dx / s;
+      // Fan the spurs out continuously across the summit. A sign flip here
+      // would skip an entire wedge of the ridge down the middle of the face.
+      const spread = .75 / (21 + abs(u));
+      const foot = .10 + noise(u / 25, n) * .19 + noise(u / 6, n + 17) * .07;
+      const shadow = .04 + noise(u / 22, n + 6) * .09;
       for (let y = top; y < line; y++) {
         const depth = (y - top) / s;
         const altitude = (base - y / s) / size;
         const r = n + floor(y / s) * 97;
         const chip = dice(r + floor(u * .57)) - .5;
-        const j = u - Math.sign(u) * depth * .44 + 5 * noise(y / s / 8, n) + chip * 1.3;
-        const face = slopes[Math.max(0, Math.min(2 * limit, limit + round(j * s)))] + chip * 3.8;
+        const j = u / (1 + spread * depth) + 6 * (noise(y / s / 10 + u / 18, n) - .5) + chip * 1.3;
+        const face = slopes[Math.max(0, Math.min(2 * limit, limit + round(j * s)))] + chip * 3.2;
         const snow = altitude + (noise(j / 9, n + 39) - .5) * .32 + chip * .10;
         let ink = face > 1 ? snow > .72 ? 6 : snow > .55 ? 5 : 4
           : face > -3 ? snow > .65 ? 3 : 0 : snow > .78 ? 2 : 1;
-        if (altitude < .18 + noise(u / 25, n) * .16) ink = 0;
-        if (altitude < .04 + noise(u / 22, n + 6) * .09) ink = 1;
+        if (altitude < foot + chip * .065) ink = 0;
+        if (altitude < shadow) ink = 1;
         if (depth < 1 && altitude > .53) ink = 6;
         rect(cx + dx, y, 1, 1, shades[ink]);
       }
