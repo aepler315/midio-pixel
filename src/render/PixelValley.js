@@ -294,7 +294,7 @@ export class PixelValley {
     const print = sim.biomes?.songprintWeatherPrint;
     const seed = sim.songSeed ?? 0;
     if (!this.plan || this.print !== print || this.seed !== seed) {
-      this.plan = planPixelValley(print, seed);
+      this.plan = planPixelValley(print, seed, sim.biomes?.valleyDefaultSeed);
       this.print = print;
       this.seed = seed;
     }

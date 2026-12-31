@@ -9,9 +9,12 @@ const views = Object.values(viewSkylines);
 // on screen. Never scroll backwards or teleport to a second copy.
 const SPEED = 1.65;
 const SEPARATION = 176;
-export function planPixelValley(print, seed = 0) {
+export function planPixelValley(print, seed = 0, defaultSeed = seed) {
   const song = songprintOutline(print);
-  const identity = song ? hashSeed(song.map(v => Math.round(24 * v)).join(',')) : seed;
+  // Normal plays share a musical identity across recordings. Only explicit
+  // replay variations change the foreground, sky and supporting peaks.
+  const variation = seed ^ defaultSeed;
+  const identity = song ? (hashSeed(song.map(v => Math.round(24 * v)).join(',')) ^ variation) >>> 0 : seed;
   const distance = ({ outline }) => song ? outlineDistance(song, outline) : 0;
   const rank = entries.map(([id, scan]) => ({ id, outline: scan.outline, error: distance(scan) }))
     .sort((a, b) => a.error - b.error);
@@ -36,7 +39,8 @@ export function planPixelValley(print, seed = 0) {
   function visible(seconds) {
     const left = seconds * SPEED;
     const result = [];
-    const start = Math.floor((left - 160) / SEPARATION);
+    // A centre can move beyond the edge while its shoulder is still visible.
+    const start = Math.floor((left - 206 - 159) / SEPARATION);
     for (let i = start; i < start + 6; i++) {
       const center = i * SEPARATION + 206;
       if (landmarks.some(other => Math.abs(other.center - center) < SEPARATION * .78)) continue;

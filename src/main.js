@@ -2101,8 +2101,10 @@ function startTimeline(timelineData, extra = {}) {
     intent: extra.cameraRunIntent || 'fresh', requestedMultiplier: requestedRailPace, tours: heardTours });
   activeCameraSchedule = null;
   sim.audioOverview = timelineData.audioOverview || null;
-  if (timelineData.songVisualization === 'pixel2d' && !exportMode)
-    sim.biomes.valleyOpeningSeed = timelineData.provisionalSeed;
+  if (timelineData.songVisualization === 'pixel2d') {
+    sim.biomes.valleyDefaultSeed = timelineData.songIdentity?.seed;
+    if (!exportMode) sim.biomes.valleyOpeningSeed = timelineData.provisionalSeed;
+  }
   sim.stereoField = timelineData.stereoField || null;
   // Each highlight frame records the run and look that drew it, so the
   // COMPLETE panel can draw it again at 4K (ReelExport.js). An export's own

@@ -36,6 +36,15 @@ test('one measured peak remains in frame and catches the light twice without res
   assert.deepEqual(at(98), [first]);
 });
 
+test('the normal print survives a change of recording seed and the player can request a variation', () => {
+  const original = planPixelValley(print, 12, 12);
+  assert.equal(planPixelValley(print, 88, 88).identity, original.identity);
+  const remix = planPixelValley(print, 100, 12);
+  assert.notEqual(remix.identity, original.identity);
+  const summit = plan => plan.visible(98).find(p => p.family).scan.id;
+  assert.equal(summit(remix), summit(original));
+});
+
 function canvas() {
   const ctx = {
     createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
