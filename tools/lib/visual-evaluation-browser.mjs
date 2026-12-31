@@ -18,7 +18,7 @@ export function evaluationEntryUrl(url, settings, { bulkExport = true } = {}) {
   const entry = new URL(url);
   const controls = { bulkExport: bulkExport ? 1 : null,
     exportW: bulkExport ? settings.width : null, exportH: bulkExport ? settings.height : null,
-    rangeRenderer: 'v2', rangeTour: settings.tour,
+    songVisualization: 'off', rangeRenderer: 'v2', rangeTour: settings.tour,
     rangePace: settings.pace, rangeView: settings.view, seed: settings.seed, perf: 'high',
     rangeShots: process.env.VISUAL_RANGE_SHOTS === 'all' ? 'all' : null };
   for (const [key, value] of Object.entries({ ...controls, ...settings.debug })) {

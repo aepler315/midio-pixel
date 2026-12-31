@@ -1,5 +1,7 @@
 # Midio Pixel engineering
 
+The default landscape is 2D pixel art. Use lateral scrolling, layered silhouettes
+and measured ridge profiles. Avoid the low-poly look of a 3D fly-through.
 Music constructs cinematic pixel landscapes from geographic terrain. Current
 source and the current task govern implementation; [experimental development](docs/experimental-development.md)
 authorizes deliberate evolution. Older plans and review holds describe their own

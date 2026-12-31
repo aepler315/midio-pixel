@@ -5,6 +5,26 @@ Verified against main `58454dd`, 2026-11-13. This describes active paths;
 historical conflicts. The repository is a native browser ES-module app, not a
 framework bundle. Node tools prepare assets, serve and stage the application.
 
+### Pixel Valley
+
+The default song view, `pixel2d`, follows the flat playback path. It skips
+3D terrain loading and camera preparation. `src/world/PixelValley.js` matches
+the normalized Songprint to the catalog’s 16-bin survey outlines. A strong
+pair close enough to share the frame gets a single position along the scroll.
+Weaker or widely separated pairs leave the normal spacing alone. The same
+crest receives light at both times. These are stylized profiles of surveyed
+landforms in a fictional arrangement.
+
+`src/render/PixelValley.js` paints clouds, rock, groups of firs, reflected
+light and a near bank in a single integer raster. The renderer samples the
+recording’s envelopes and stereo field at heard time. The player’s existing
+grid controls, nearest-neighbor presentation and video export apply. A late
+analysis uses a 2.8-second dissolve from the provisional seed. The second
+raster is optional and released after the transition. A denied main raster
+falls back to the legacy painter.
+
+### Landscape (3D)
+
 ```mermaid
 flowchart TD
   A["Upload / library audio"] --> B["AudioEngine and analysis workers"]

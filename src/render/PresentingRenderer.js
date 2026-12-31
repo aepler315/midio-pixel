@@ -4,6 +4,8 @@ import { pixelRenderPolicy } from './PixelRenderPolicy.js';
 import { CanvasBuffers } from './CanvasResidency.js';
 import { CinematicPixelRenderer } from './CinematicPixel.js';
 import { landscapeScoreFor } from '../world/alpine/LandscapeScore.js';
+import { PixelValley } from './PixelValley.js';
+import { valleyRise } from '../world/PixelValley.js';
 import { Songprint2DPresentation } from './Songprint2DPresentation.js';
 import { landscapeResolutionPlan, landscapeResolutionAt, landscapeResolutionEndpoint, landscapeQualityRung } from './ProgressiveLandscapeResolution.js';
 
@@ -35,11 +37,11 @@ export class PresentingRenderer {
     this._disposed = false;
     this._requestedPresentation = presentation;
     this._songprint2D = null;
-    this._songprint2DDraws = 0;
+    this._flatDraws = 0;
   }
   get backend() { return this.inner.backend || 'canvas'; }
   get canvasRenderer() { return this.inner.canvasRenderer || this.inner; }
-  get drawCount() { return (this.inner.drawCount ?? 0) + this._songprint2DDraws; }
+  get drawCount() { return (this.inner.drawCount ?? 0) + this._flatDraws; }
   get composer() { return this.canvasRenderer.composer; }
   set composer(value) { this.canvasRenderer.composer = value; }
   get rangePresentation() { return this.inner.rangePresentation; }
@@ -85,14 +87,15 @@ export class PresentingRenderer {
     if (this._requestedPresentation?.songVisualization === 'songprint2d') {
       return this._drawSongprint2D(sim, { preparing });
     }
-    if (this.voxelRange || this._requestedPresentation?.directTerrain === true) {
+    const valley = this._requestedPresentation?.songVisualization === 'pixel2d';
+    if (!valley && (this.voxelRange || this._requestedPresentation?.directTerrain === true)) {
       this.output.setFrameGrid(); this._growthKey = null;
       this.output.diagnostics.progressiveDetail = { active: false };
       if (this.inner.rangePresentation) this.inner.rangePresentation.detailHeightPx = null;
     }
     const wasVoxelFrame = this._voxelFrame;
     this._voxelFrame = false;
-    if (this.voxelRange && this.voxelRange.state !== 'unavailable') {
+    if (!valley && this.voxelRange && this.voxelRange.state !== 'unavailable') {
       if (this.voxelRange.state !== 'ready') return this.output.failFrame('voxel-range-preparing');
       const source = this.voxelRange.render(sim.heardTimeMs, this.canvas.width, this.canvas.height);
       if (source) return this._drawVoxelRange(source);
@@ -113,9 +116,9 @@ export class PresentingRenderer {
     }
     const range = this.inner.rangePresentation;
     if (range) range.freePixelMotion = !!manager?.freePixelMotion;
-    const landscape = manager?.world?.kind === 'alpine' && !!range?.enabled;
+    const landscape = !valley && manager?.world?.kind === 'alpine' && !!range?.enabled;
     if (landscape && this._requestedPresentation?.directTerrain === true) return this._drawDirect(sim, alpha, { preparing, manager, range });
-    const growing = landscape && this._requestedPresentation?.buildPixelDetail === true
+    const growing = (landscape || valley) && this._requestedPresentation?.buildPixelDetail === true
       && !this.voxelRange;
     let growth = null, qualityRung = null, frameRise01 = null;
     if (growing) {
@@ -133,11 +136,13 @@ export class PresentingRenderer {
         }
       }
       // Pixel detail sharpens with the land as it builds through the song.
-      growth = landscapeResolutionAt(this._growthPlan, landscapeScoreFor(manager).at(sim.heardTimeMs, { preview: !!manager.terrainPreview }).rise01);
+      const rise = valley ? valleyRise(sim.heardTimeMs, sim.conductor?.durationMs || manager?.durationMs)
+        : landscapeScoreFor(manager).at(sim.heardTimeMs, { preview: !!manager.terrainPreview }).rise01;
+      growth = landscapeResolutionAt(this._growthPlan, rise);
       frameRise01 = growth.rise01;
       qualityRung = sim.exportMode ? this._growthPlan.maxRung : landscapeQualityRung(this._growthPlan, sim.perf?.level ?? 0);
       this.output.setFrameGrid(this._growthPlan.grids[Math.min(growth.rung, qualityRung, this._growthRungLimit)]);
-      range.detailHeightPx = this._growthPlan.endpoint.height;
+      if (range) range.detailHeightPx = this._growthPlan.endpoint.height;
     } else {
       this.output.setFrameGrid();
       this._growthKey = null;
@@ -182,7 +187,7 @@ export class PresentingRenderer {
     const postEffects = !native && !!manager?.world && typeof scene.drawDeferredPostEffects === 'function';
     scene.deferPostEffects = postEffects;
     this.output.qualityLevel = sim?.perf?.level ?? 0;
-    const separate = native || hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay;
+    const separate = !valley && (native || hybridSky || waterOverlay || postEffects || smoothEffects || crestOverlay);
     let source = this.output.beginFrame({ separate });
     const fallbackRung = growth ? Math.min(growth.rung, qualityRung, this._growthRungLimit, this._lastGrowthRung) : null;
     if (!source && growth && this.output.diagnostics.frame.reason === 'allocation-denied'
@@ -198,6 +203,20 @@ export class PresentingRenderer {
         memoryRungLimit: this._growthRungLimit, admittedGrid: this.output.grid, reason: 'memory' });
     }
     if (!source) return this.output.diagnostics.frame;
+    if (valley) {
+      this._valley ??= new PixelValley(this.residency ?? undefined);
+      if (this._valley.draw(source, sim)) {
+        const result = this.output.finishFrame();
+        if (result.presented) {
+          this._flatDraws++;
+          if (growth) this._lastGrowthRung = this._growthPlan.grids.indexOf(this.output.grid);
+        }
+        Object.assign(this.output.diagnostics, { songVisualization: 'pixel2d', effectiveLook: 'pixel2d', rangePipeline: 'pixel2d' });
+        if (!preparing) scene.discardFrameCaptures?.();
+        return result;
+      }
+      // The optional image was refused. Use the legacy canvas painter below.
+    }
     scene.canvas = source; scene.ctx = source.getContext('2d');
     // The output sky, drawn at most once this frame: the water backdrop
     // (captured mid-frame) scales it down, and the composite blits it 1:1.
@@ -457,7 +476,7 @@ export class PresentingRenderer {
     const result = this.output.finishDirectFrame('songprint2d');
     this._directFrame = !!result?.presented;
     this.output.diagnostics.directTerrain = false;
-    if (result?.presented) this._songprint2DDraws++;
+    if (result?.presented) this._flatDraws++;
     this.output.diagnostics.effectiveLook = 'songprint2d';
     this.output.diagnostics.songVisualization = 'songprint2d';
     if (this.output._capture) {
@@ -474,5 +493,5 @@ export class PresentingRenderer {
     if (!preparing) this.canvasRenderer.discardFrameCaptures?.();
     return result;
   }
-  dispose() { if (this._disposed) return; this._disposed = true; this._releaseSky(); this._releaseDirect(); this._directCinematic?.dispose(); this._songprint2D?.dispose(); try { this.inner.dispose(); } finally { this.output.dispose(); } }
+  dispose() { if (this._disposed) return; this._disposed = true; this._releaseSky(); this._releaseDirect(); this._directCinematic?.dispose(); this._songprint2D?.dispose(); this._valley?.dispose(); try { this.inner.dispose(); } finally { this.output.dispose(); } }
 }

@@ -1,12 +1,14 @@
 # Midio Pixel
 
-Play a local recording and follow its rivers, ridges and forest canopy from the first phrase to the last. The full recording determines the world. Repeated melodic phrases bring surveyed summits back into view, while the camera continues down the watershed.
+**Pixel Valley** is the default. Play a local recording to scroll past a mountain lake in 2D pixel art. The firs move past faster than the snow line. When a passage returns, watch for the same lit summit farther across the screen.
 
 **Browse files** opens a song or synchronized stems. **Use a music folder** and **Make playlist** play separate tracks. The player uses the recording's own sound. Press **F** for fullscreen, **Space** to pause, or tap to wake the controls.
 
-![Warm mist rising through a forested valley in Midio Pixel](docs/wilderness/inversion.png)
+Choose a view for the next song in **Settings → Appearance → Song visualization**. Pixel Valley draws measured mountain profiles on the pixel grid. Bass opens the reflection on the water, attacks light the snow and stereo width separates two colors of reflected light. **Landscape (3D)** retains the camera tours. **Songprint 2D** follows the print in moving ink.
 
-### The landscape
+### Landscape (3D)
+
+![Warm mist rising through a forested valley in Midio Pixel](docs/wilderness/inversion.png)
 
 - **One pixel grid.** Classic is 320×180 and Detailed is 640×360. Three intermediate sizes and automatic detail growth are available. The sky, water, particles, weather, light and type share the final grid. Free motion samples fixed patches of terrain in world metres so nearby rock has broad marks and distant summits keep their contours. Presentation uses nearest-neighbour scaling.
 - **A watershed for each recording.** The acoustic fingerprint seeds the scene. Songprint recurrence and phrase timing shape the terrain, select measured mountain pieces and set the flight path. Drainage cuts connected valleys. In some regions the route reaches an alpine lake, a rock narrows or a volcanic rim. Generated regions rearrange measured relief and are fictional places.
